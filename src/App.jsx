@@ -12,6 +12,7 @@ import {
   Settings,
   X,
   Pencil,
+  LogOut,
 } from "lucide-react";
 
 function App() {
@@ -27,6 +28,11 @@ function App() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Food");
   const [amount, setAmount] = useState("");
+
+  const [transactionDate, setTransactionDate] = useState(
+    new Date().toISOString().split("T")[0],
+  );
+
   const [editingTransaction, setEditingTransaction] = useState(null);
 
   useEffect(() => {
@@ -74,6 +80,7 @@ function App() {
             transaction.type === "income"
               ? Number(transaction.amount)
               : -Number(transaction.amount),
+          transaction_date: transaction.transaction_date,
         }));
 
         setTransactions(formattedTransactions);
@@ -95,6 +102,16 @@ function App() {
 
   const balance = income - expenses;
 
+  function resetForm() {
+    setEditingTransaction(null);
+    setName("");
+    setAmount("");
+    setCategory("Food");
+    setType("expense");
+    setTransactionDate(new Date().toLocaleDateString("en-CA"));
+    setShowForm(false);
+  }
+
   async function addTransaction(e) {
     e.preventDefault();
 
@@ -112,6 +129,7 @@ function App() {
       category: type === "income" ? "Income" : category,
       type: type,
       amount: value,
+      transaction_date: transactionDate,
     };
 
     const { data, error } = await supabase
@@ -131,15 +149,11 @@ function App() {
       category: data.category,
       amount:
         data.type === "income" ? Number(data.amount) : -Number(data.amount),
+      transaction_date: data.transaction_date,
     };
 
     setTransactions((prev) => [formattedTransaction, ...prev]);
-
-    setName("");
-    setAmount("");
-    setCategory("Food");
-    setType("expense");
-    setShowForm(false);
+    resetForm();
   }
 
   async function deleteTransaction(id) {
@@ -166,6 +180,8 @@ function App() {
     setType(transaction.amount > 0 ? "income" : "expense");
     setAmount(Math.abs(transaction.amount).toString());
 
+    setTransactionDate(transaction.transaction_date);
+
     setShowForm(true);
   }
 
@@ -185,6 +201,7 @@ function App() {
       category: type === "income" ? "Income" : category,
       type: type,
       amount: value,
+      transaction_date: transactionDate,
     };
 
     const { error } = await supabase
@@ -202,6 +219,7 @@ function App() {
       name: updatedTransaction.name,
       category: updatedTransaction.category,
       amount: type === "income" ? value : -value,
+      transaction_date: updatedTransaction.transaction_date,
     };
 
     setTransactions((prev) =>
@@ -212,12 +230,15 @@ function App() {
       ),
     );
 
-    setEditingTransaction(null);
-    setName("");
-    setAmount("");
-    setCategory("Food");
-    setType("expense");
-    setShowForm(false);
+    resetForm();
+  }
+
+  async function handleLogout() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      setErrorMessage(error.message);
+    }
   }
 
   if (checkingAuth) {
@@ -230,13 +251,23 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F6F2] text-[#193B2D] pb-24">
-      <header className="flex justify-between items-center px-6 py-5">
+      <header className="max-w-lg mx-auto flex justify-between items-center px-6 py-5">
         <div>
           <p className="text-sm text-gray-500">Welcome back,</p>
           <h1 className="text-2xl font-bold">Penny.</h1>
         </div>
-        <div className="bg-[#193B2D] p-3 rounded-full text-white">
-          <Wallet size={22} />
+        <div className="flex items-center gap-3">
+          <div className="bg-[#193B2D] p-3 rounded-full text-white">
+            <Wallet size={22} />
+          </div>
+
+          <button
+            onClick={handleLogout}
+            className="p-3 rounded-full bg-white text-gray-600 hover:text-red-500"
+            title="Logout"
+          >
+            <LogOut size={20} />
+          </button>
         </div>
       </header>
 
@@ -290,15 +321,20 @@ function App() {
                 No transactions yet. Add your first one!
               </p>
             ) : (
-              transactions.map((transaction) => (
+              transactions.map((transaction, index) => (
                 <div
                   key={transaction.id}
-                  className="bg-white rounded-2xl p-4 flex justify-between items-center shadow-sm"
+                  className={`rounded-4xl p-4 flex justify-between items-center shadow-md border ${
+                    index % 2 === 1 ? "bg-green-100" : "bg-white-100"
+                  }`}
                 >
                   <div>
-                    <p className="font-semibold">{transaction.name}</p>
+                    <p className="font-bold">{transaction.name}</p>
                     <p className="text-sm text-gray-500">
                       {transaction.category}
+                    </p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      {transaction.transaction_date}
                     </p>
                   </div>
 
@@ -338,31 +374,38 @@ function App() {
 
         <button
           onClick={() => {
-            setEditingTransaction(null);
-            setName("");
-            setAmount("");
-            setCategory("Food");
-            setType("expense");
+            resetForm();
             setShowForm(true);
           }}
-          className="fixed bottom-24 right-6 bg-[#193B2D] text-white p-4 rounded-full shadow-xl"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#193B2D] text-white px-6 py-4 rounded-full shadow-xl font-semibold hover:bg-[#24513D] transition"
         >
           <Plus size={26} />
         </button>
       </main>
 
-      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 flex justify-around py-4">
-        <Home />
-        <Receipt />
-        <PieChart />
-        <Settings />
+      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg bg-white border-t border-gray-100 flex justify-around py-4">
+        <button className="text-[#193B2D] p-2">
+          <Home size={23} />
+        </button>
+
+        <button className="text-gray-400 p-2">
+          <Receipt size={23} />
+        </button>
+
+        <button className="text-gray-400 p-2">
+          <PieChart size={23} />
+        </button>
+
+        <button className="text-gray-400 p-2">
+          <Settings size={23} />
+        </button>
       </nav>
 
       {showForm && (
         <div className="fixed inset-0 bg-black/40 flex items-end justify-center z-50">
           <form
             onSubmit={editingTransaction ? updateTransaction : addTransaction}
-            className="bg-white w-full max-w-lg rounded-t-3xl p-6 space-y-5"
+            className="bg-white w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl p-6 space-y-5"
           >
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-bold">
@@ -371,12 +414,8 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowForm(false);
                   setEditingTransaction(null);
-                  setName("");
-                  setAmount("");
-                  setCategory("Food");
-                  setType("expense");
+                  resetForm();
                 }}
               >
                 <X />
@@ -416,6 +455,16 @@ function App() {
               />
             </div>
 
+            <div>
+              <label className="text-sm font-medium">Transaction Date</label>
+              <input
+                required
+                type="date"
+                value={transactionDate}
+                onChange={(e) => setTransactionDate(e.target.value)}
+                className="w-full border rounded-xl p-3 mt-1"
+              />
+            </div>
             <div>
               <label className="text-sm font-medium">Amount (₱)</label>
               <input
