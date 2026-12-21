@@ -20,6 +20,12 @@ function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   const [transactions, setTransactions] = useState([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const transactionsPerPage = 5;
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [transactionFilter, setTransactionFilter] = useState("all");
+
   const [loadingTransactions, setLoadingTransactions] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -34,6 +40,30 @@ function App() {
   );
 
   const [editingTransaction, setEditingTransaction] = useState(null);
+
+  const filteredTransactions = transactions.filter((transaction) => {
+    const matchesSearch = transaction.name
+      .toLowerCase()
+      .includes(searchTerm.toLowerCase());
+
+    const matchesFilter =
+      transactionFilter === "all" ||
+      (transactionFilter === "income" && transaction.amount > 0) ||
+      (transactionFilter === "expense" && transaction.amount < 0);
+
+    return matchesSearch && matchesFilter;
+  });
+
+  useEffect(() => {
+    const totalPages = Math.max(
+      1,
+      Math.ceil(filteredTransactions.length / transactionsPerPage),
+    );
+
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [filteredTransactions.length, currentPage]);
 
   useEffect(() => {
     async function getSession() {
@@ -101,6 +131,18 @@ function App() {
     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
 
   const balance = income - expenses;
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredTransactions.length / transactionsPerPage),
+  );
+
+  const startIndex = (currentPage - 1) * transactionsPerPage;
+
+  const currentTransactions = filteredTransactions.slice(
+    startIndex,
+    startIndex + transactionsPerPage,
+  );
 
   function resetForm() {
     setEditingTransaction(null);
@@ -250,7 +292,7 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F6F2] text-[#193B2D] pb-24">
+    <div className="min-h-screen bg-[#F5F6F2] text-[#193B2D] pb-44">
       <header className="max-w-lg mx-auto flex justify-between items-center px-6 py-5">
         <div>
           <p className="text-sm text-gray-500">Welcome back,</p>
@@ -303,8 +345,38 @@ function App() {
         </section>
 
         <section className="mt-8">
-          <div className="flex justify-between items-center mb-4">
+          <div className="mb-4 space-y-4">
             <h3 className="text-lg font-bold">Recent Transactions</h3>
+
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Search transactions..."
+              className="w-full bg-white rounded-xl p-3 border border-gray-200 outline-none focus:border-[#193B2D]"
+            />
+
+            <div className="flex gap-2">
+              {["all", "income", "expense"].map((filter) => (
+                <button
+                  key={filter}
+                  onClick={() => {
+                    setTransactionFilter(filter);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex-1 py-2 rounded-xl text-sm font-semibold capitalize ${
+                    transactionFilter === filter
+                      ? "bg-[#193B2D] text-white"
+                      : "bg-white text-gray-500"
+                  }`}
+                >
+                  {filter === "all" ? "All" : filter}
+                </button>
+              ))}
+            </div>
           </div>
 
           {errorMessage && (
@@ -316,16 +388,16 @@ function App() {
               <p className="text-gray-500 text-center py-6">
                 Loading transactions...
               </p>
-            ) : transactions.length === 0 ? (
+            ) : filteredTransactions.length === 0 ? (
               <p className="text-gray-500 text-center py-6">
                 No transactions yet. Add your first one!
               </p>
             ) : (
-              transactions.map((transaction, index) => (
+              currentTransactions.map((transaction, index) => (
                 <div
                   key={transaction.id}
                   className={`rounded-4xl p-4 flex justify-between items-center shadow-md border ${
-                    index % 2 === 1 ? "bg-green-100" : "bg-white-100"
+                    g
                   }`}
                 >
                   <div>
@@ -370,6 +442,29 @@ function App() {
               ))
             )}
           </div>
+          {filteredTransactions.length > 0 && (
+            <div className="flex justify-between items-center mt-5">
+              <button
+                onClick={() => setCurrentPage((prev) => prev - 1)}
+                disabled={currentPage === 1}
+                className="px-4 py-2 rounded-xl bg-white text-[#193B2D] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Previous
+              </button>
+
+              <p className="text-sm text-gray-500">
+                Page {currentPage} of {totalPages}
+              </p>
+
+              <button
+                onClick={() => setCurrentPage((prev) => prev + 1)}
+                disabled={currentPage === totalPages}
+                className="px-4 py-2 rounded-xl bg-[#193B2D] text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </section>
 
         <button
@@ -377,7 +472,7 @@ function App() {
             resetForm();
             setShowForm(true);
           }}
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#193B2D] text-white px-6 py-4 rounded-full shadow-xl font-semibold hover:bg-[#24513D] transition"
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#193B2D] text-white px-6 py-4 rounded-full shadow-xl font-semibold hover:bg-[#24513D] transition"
         >
           <Plus size={26} />
         </button>
