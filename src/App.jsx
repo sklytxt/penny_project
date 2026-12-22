@@ -15,6 +15,20 @@ import {
   LogOut,
 } from "lucide-react";
 
+import {
+  ResponsiveContainer,
+  PieChart as RechartsPieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  Legend,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+} from "recharts";
+
 function App() {
   const [session, setSession] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -131,6 +145,43 @@ function App() {
     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
 
   const balance = income - expenses;
+
+  const categoryData = transactions
+    .filter((transaction) => transaction.amount < 0)
+    .reduce((categories, transaction) => {
+      const category = transaction.category;
+      const amount = Math.abs(transaction.amount);
+
+      const existingCategory = categories.find(
+        (item) => item.name === category,
+      );
+
+      if (existingCategory) {
+        existingCategory.amount += amount;
+      } else {
+        categories.push({
+          name: category,
+          amount: amount,
+        });
+      }
+
+      return categories;
+    }, []);
+
+  const incomeExpenseData = [
+    { name: "Income", amount: income },
+    { name: "Expenses", amount: expenses },
+  ];
+
+  const chartColors = [
+    "#193B2D",
+    "#4F8065",
+    "#91B99E",
+    "#C3D9C8",
+    "#E5B567",
+    "#D98B73",
+    "#8296A8",
+  ];
 
   const totalPages = Math.max(
     1,
@@ -344,6 +395,49 @@ function App() {
           </div>
         </section>
 
+        <section className="mt-8 space-y-5">
+          <h3 className="text-lg font-bold">Financial Analytics</h3>
+
+          {/* Spending by Category */}
+          <div className="bg-white rounded-3xl p-5 shadow-sm">
+            <h4 className="font-semibold mb-2">Spending by Category</h4>
+
+            {categoryData.length === 0 ? (
+              <p className="text-sm text-gray-500 text-center py-10">
+                No expense data available yet.
+              </p>
+            ) : (
+              <ResponsiveContainer width="100%" height={260}>
+                <RechartsPieChart>
+                  <Pie
+                    data={categoryData}
+                    dataKey="amount"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={85}
+                    label
+                  >
+                    {categoryData.map((entry, index) => (
+                      <Cell
+                        key={entry.name}
+                        fill={chartColors[index % chartColors.length]}
+                      />
+                    ))}
+                  </Pie>
+
+                  <Tooltip
+                    formatter={(value) =>
+                      `₱${Number(value).toLocaleString("en-PH")}`
+                    }
+                  />
+                  <Legend />
+                </RechartsPieChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </section>
+
         <section className="mt-8">
           <div className="mb-4 space-y-4">
             <h3 className="text-lg font-bold">Recent Transactions</h3>
@@ -397,7 +491,7 @@ function App() {
                 <div
                   key={transaction.id}
                   className={`rounded-4xl p-4 flex justify-between items-center shadow-md border ${
-                    g
+                    index % 2 === 1 ? "bg-[#EAF3ED]" : "bg-white"
                   }`}
                 >
                   <div>
