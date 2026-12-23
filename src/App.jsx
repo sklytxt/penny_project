@@ -7,14 +7,20 @@ import {
   TrendingDown,
   Plus,
   Home,
-  Receipt,
+  CalendarDays,
   PieChart,
   Settings,
   X,
   Pencil,
   LogOut,
+  Download,
+  ReceiptText,
+  RotateCcw,
+  Trash2,
+  ShoppingBag,
+  CreditCard,
+  CircleDollarSign,
 } from "lucide-react";
-
 import {
   ResponsiveContainer,
   PieChart as RechartsPieChart,
@@ -27,672 +33,1863 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
+  LabelList,
 } from "recharts";
+
+const PER_PAGE = 8;
+const DEFAULT_CATEGORIES = [
+  "Food",
+  "Transportation",
+  "Shopping",
+  "Entertainment",
+  "Bills",
+  "Education",
+  "Health",
+  "Other",
+];
+const DEFAULT_CATEGORY_COLORS = {
+  Food: { background: "#FEE2E2", text: "#DC2626" },
+  Transportation: { background: "#FEF3C7", text: "#D97706" },
+  Shopping: { background: "#F3E8FF", text: "#9333EA" },
+  Entertainment: { background: "#FCE7F3", text: "#DB2777" },
+  Bills: { background: "#FFEDD5", text: "#EA580C" },
+  Education: { background: "#DBEAFE", text: "#2563EB" },
+  Health: { background: "#D1FAE5", text: "#059669" },
+  Other: { background: "#F3F4F6", text: "#4B5563" },
+};
+const TRANSACTION_SYMBOL_OPTIONS = {
+  income: [
+    { value: "TrendingUp", label: "Trending up", Icon: TrendingUp },
+    { value: "Wallet", label: "Wallet", Icon: Wallet },
+    { value: "CircleDollarSign", label: "Money", Icon: CircleDollarSign },
+  ],
+  expense: [
+    { value: "ShoppingBag", label: "Shopping bag", Icon: ShoppingBag },
+    { value: "ReceiptText", label: "Receipt", Icon: ReceiptText },
+    { value: "CreditCard", label: "Credit card", Icon: CreditCard },
+  ],
+};
+const DEFAULT_TRANSACTION_SYMBOLS = {
+  income: "TrendingUp",
+  expense: "ShoppingBag",
+};
+
+const loadCategories = () => {
+  try {
+    const stored = localStorage.getItem("penny-categories");
+    if (stored === null) return [...DEFAULT_CATEGORIES];
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [...DEFAULT_CATEGORIES];
+    const categories = [
+      ...new Set(
+        parsed
+          .filter((category) => typeof category === "string")
+          .map((category) => category.trim())
+          .filter(Boolean),
+      ),
+    ];
+    return categories.length ? categories : ["Other"];
+  } catch (error) {
+    console.error("Failed to load saved categories; using defaults.", error);
+    return [...DEFAULT_CATEGORIES];
+  }
+};
+
+const loadCategoryColors = () => {
+  try {
+    const stored = localStorage.getItem("penny-category-colors");
+    const parsed = stored ? JSON.parse(stored) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? { ...DEFAULT_CATEGORY_COLORS, ...parsed }
+      : { ...DEFAULT_CATEGORY_COLORS };
+  } catch (error) {
+    console.error("Failed to load saved category colors; using defaults.", error);
+    return { ...DEFAULT_CATEGORY_COLORS };
+  }
+};
+
+const loadTransactionSymbols = () => {
+  try {
+    const stored = localStorage.getItem("penny-transaction-symbols");
+    const parsed = stored ? JSON.parse(stored) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ...DEFAULT_TRANSACTION_SYMBOLS };
+    }
+    return Object.fromEntries(
+      Object.entries(DEFAULT_TRANSACTION_SYMBOLS).map(([type, fallback]) => [
+        type,
+        TRANSACTION_SYMBOL_OPTIONS[type].some(
+          (option) => option.value === parsed[type],
+        )
+          ? parsed[type]
+          : fallback,
+      ]),
+    );
+  } catch (error) {
+    console.error("Failed to load transaction symbols; using defaults.", error);
+    return { ...DEFAULT_TRANSACTION_SYMBOLS };
+  }
+};
+const TABS = [
+  ["home", "Home", Home],
+  ["calendar", "Calendar", CalendarDays],
+  ["analytics", "Analytics", PieChart],
+  ["settings", "Settings", Settings],
+];
+
+// Local date as YYYY-MM-DD (toISOString uses UTC, which is yesterday in PH before 8 AM)
+const today = () => new Date().toLocaleDateString("en-CA");
+const dateKey = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const peso = (n) =>
+  `${n < 0 ? "-" : ""}₱${Math.abs(n).toLocaleString("en-PH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+// Database row -> app object (expenses are negative)
+const fromRow = (row) => ({
+  id: row.id,
+  name: row.name,
+  category: row.category,
+  amount: row.type === "income" ? Number(row.amount) : -Number(row.amount),
+  transaction_date: row.transaction_date,
+});
+
+const newestFirst = (a, b) =>
+  b.transaction_date.localeCompare(a.transaction_date);
+
+const emptyForm = () => ({
+  type: "expense",
+  name: "",
+  category: "Food",
+  amount: "",
+  date: today(),
+});
 
 function App() {
   const [session, setSession] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-
   const [transactions, setTransactions] = useState([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const transactionsPerPage = 5;
-
-  const [searchTerm, setSearchTerm] = useState("");
-  const [transactionFilter, setTransactionFilter] = useState("all");
-
-  const [loadingTransactions, setLoadingTransactions] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const [showForm, setShowForm] = useState(false);
-  const [type, setType] = useState("expense");
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("Food");
-  const [amount, setAmount] = useState("");
-
-  const [transactionDate, setTransactionDate] = useState(
-    new Date().toISOString().split("T")[0],
+  const [page, setPage] = useState("home");
+  const [calendarMonth, setCalendarMonth] = useState(() => today().slice(0, 7));
+  const [currentPage, setCurrentPage] = useState(1);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [analyticsStartDate, setAnalyticsStartDate] = useState("");
+  const [analyticsEndDate, setAnalyticsEndDate] = useState("");
+  const [analyticsMonth, setAnalyticsMonth] = useState(
+    () => today().slice(0, 7),
+  );
+  const [analyticsCategoryFilter, setAnalyticsCategoryFilter] =
+    useState("all");
+  const [homeStartDate, setHomeStartDate] = useState("");
+  const [homeEndDate, setHomeEndDate] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [categories, setCategories] = useState(loadCategories);
+  const [categoryColors, setCategoryColors] = useState(loadCategoryColors);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryColor, setNewCategoryColor] = useState("#4F8065");
+  const [categorySettingsError, setCategorySettingsError] = useState("");
+  const [transactionSymbols, setTransactionSymbols] = useState(
+    loadTransactionSymbols,
+  );
+  const [symbolSettingsError, setSymbolSettingsError] = useState("");
+  const [darkMode, setDarkMode] = useState(
+    () => localStorage.getItem("penny-theme") === "dark",
   );
 
-  const [editingTransaction, setEditingTransaction] = useState(null);
+  const [form, setForm] = useState(null); // null = form closed
+  const [editingId, setEditingId] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [clearingTransactions, setClearingTransactions] = useState(false);
 
-  const filteredTransactions = transactions.filter((transaction) => {
-    const matchesSearch = transaction.name
-      .toLowerCase()
-      .includes(searchTerm.toLowerCase());
-
-    const matchesFilter =
-      transactionFilter === "all" ||
-      (transactionFilter === "income" && transaction.amount > 0) ||
-      (transactionFilter === "expense" && transaction.amount < 0);
-
-    return matchesSearch && matchesFilter;
-  });
+  const userId = session?.user.id;
 
   useEffect(() => {
-    const totalPages = Math.max(
-      1,
-      Math.ceil(filteredTransactions.length / transactionsPerPage),
-    );
-
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [filteredTransactions.length, currentPage]);
-
-  useEffect(() => {
-    async function getSession() {
-      const { data } = await supabase.auth.getSession();
+    supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setCheckingAuth(false);
-    }
-
-    getSession();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
     });
-
-    return () => subscription.unsubscribe();
+    const { data } = supabase.auth.onAuthStateChange((_event, s) =>
+      setSession(s),
+    );
+    return () => data.subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
-    async function fetchTransactions() {
-      if (!session) {
-        setTransactions([]);
-        setLoadingTransactions(false);
+    localStorage.setItem("penny-theme", darkMode ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("penny-categories", JSON.stringify(categories));
+    } catch (error) {
+      console.error("Failed to save categories.", error);
+      setCategorySettingsError("Could not save categories on this device.");
+    }
+  }, [categories]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "penny-category-colors",
+        JSON.stringify(categoryColors),
+      );
+    } catch (error) {
+      console.error("Failed to save category colors.", error);
+      setCategorySettingsError(
+        "Could not save category colors on this device.",
+      );
+    }
+  }, [categoryColors]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "penny-transaction-symbols",
+        JSON.stringify(transactionSymbols),
+      );
+    } catch (error) {
+      console.error("Failed to save transaction symbols.", error);
+      setSymbolSettingsError(
+        "Could not save symbol preferences on this device.",
+      );
+    }
+  }, [transactionSymbols]);
+
+  // Refetch only when the user changes, not on every token refresh
+  useEffect(() => {
+    let cancelled = false;
+    setTransactions([]);
+    setErrorMessage("");
+    setPage("home");
+    setForm(null);
+    setAnalyticsStartDate("");
+    setAnalyticsEndDate("");
+    setAnalyticsMonth(today().slice(0, 7));
+    setAnalyticsCategoryFilter("all");
+    setHomeStartDate("");
+    setHomeEndDate("");
+    setCategoryFilter("all");
+    setFiltersOpen(false);
+    if (!userId) return;
+
+    setLoading(true);
+    supabase
+      .from("transactions")
+      .select("*")
+      .order("transaction_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) setErrorMessage(error.message);
+        else setTransactions(data.map(fromRow));
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const income = transactions.reduce(
+    (s, t) => (t.amount > 0 ? s + t.amount : s),
+    0,
+  );
+  const expenses = transactions.reduce(
+    (s, t) => (t.amount < 0 ? s - t.amount : s),
+    0,
+  );
+  const balance = income - expenses;
+  const currentMonth = today().slice(0, 7);
+  const previousMonth = new Date(
+    new Date(`${currentMonth}-01T00:00:00`).getFullYear(),
+    new Date(`${currentMonth}-01T00:00:00`).getMonth() - 1,
+    1,
+  ).toISOString().slice(0, 7);
+  const monthlyTransactions = transactions.filter((t) =>
+    t.transaction_date.startsWith(currentMonth),
+  );
+  const monthlyIncome = monthlyTransactions.reduce(
+    (total, t) => (t.amount > 0 ? total + t.amount : total),
+    0,
+  );
+  const monthlyExpenses = monthlyTransactions.reduce(
+    (total, t) => (t.amount < 0 ? total - t.amount : total),
+    0,
+  );
+  const previousMonthExpenses = transactions
+    .filter(
+      (t) =>
+        t.amount < 0 && t.transaction_date.startsWith(previousMonth),
+    )
+    .reduce((total, t) => total - t.amount, 0);
+  const expenseChange =
+    previousMonthExpenses === 0
+      ? 0
+      : ((monthlyExpenses - previousMonthExpenses) /
+          previousMonthExpenses) *
+        100;
+  const now = new Date();
+  const weekStart = new Date(now);
+  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  weekStart.setHours(0, 0, 0, 0);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 6);
+  const weekStartDate = weekStart.toLocaleDateString("en-CA");
+  const weekEndDate = weekEnd.toLocaleDateString("en-CA");
+  const weekExpenses = transactions
+    .filter(
+      (t) =>
+        t.amount < 0 &&
+        t.transaction_date >= weekStartDate &&
+        t.transaction_date <= weekEndDate,
+    )
+    .reduce((total, t) => total - t.amount, 0);
+  const weekRangeLabel = `${weekStart.toLocaleDateString("en-PH", {
+    month: "short",
+    day: "numeric",
+  })} - ${weekEnd.toLocaleDateString("en-PH", {
+    month: "short",
+    day: "numeric",
+  })}, ${weekEnd.getFullYear()}`;
+  const monthLabel = new Date(`${currentMonth}-01T00:00:00`).toLocaleDateString(
+    "en-PH",
+    { month: "long", year: "numeric" },
+  );
+
+  const analyticsTransactions = transactions.filter((transaction) => {
+    if (
+      analyticsMonth &&
+      !transaction.transaction_date.startsWith(analyticsMonth)
+    ) {
+      return false;
+    }
+    if (analyticsStartDate && transaction.transaction_date < analyticsStartDate) {
+      return false;
+    }
+    if (analyticsEndDate && transaction.transaction_date > analyticsEndDate) {
+      return false;
+    }
+    if (
+      analyticsCategoryFilter !== "all" &&
+      transaction.category !== analyticsCategoryFilter
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const analyticsIncome = analyticsTransactions.reduce(
+    (total, transaction) =>
+      transaction.amount > 0 ? total + transaction.amount : total,
+    0,
+  );
+  const analyticsExpenses = analyticsTransactions.reduce(
+    (total, transaction) =>
+      transaction.amount < 0 ? total - transaction.amount : total,
+    0,
+  );
+  const analyticsBalance = analyticsIncome - analyticsExpenses;
+
+  const analyticsCategoryTotals = {};
+  analyticsTransactions
+    .filter((transaction) => transaction.amount < 0)
+    .forEach((transaction) => {
+      analyticsCategoryTotals[transaction.category] =
+        (analyticsCategoryTotals[transaction.category] || 0) -
+        transaction.amount;
+    });
+  const analyticsCategoryData = Object.entries(analyticsCategoryTotals)
+    .map(([name, amount]) => ({ name, amount }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const analyticsIncomeTransactions = analyticsTransactions.filter(
+    (transaction) => transaction.amount > 0,
+  );
+  const analyticsExpenseTransactions = analyticsTransactions.filter(
+    (transaction) => transaction.amount < 0,
+  );
+  const analyticsAverageIncome =
+    analyticsIncomeTransactions.length === 0
+      ? 0
+      : analyticsIncome / analyticsIncomeTransactions.length;
+  const analyticsAverageExpense =
+    analyticsExpenseTransactions.length === 0
+      ? 0
+      : analyticsExpenses / analyticsExpenseTransactions.length;
+  const analyticsSavingsRate =
+    analyticsIncome === 0
+      ? 0
+      : (analyticsBalance / analyticsIncome) * 100;
+  const analyticsTopCategory = analyticsCategoryData[0] ?? null;
+  const analyticsLargestExpenseTransaction =
+    analyticsExpenseTransactions.reduce(
+      (largest, transaction) =>
+        !largest || -transaction.amount > -largest.amount
+          ? transaction
+          : largest,
+      null,
+    );
+  const analyticsExpenseRatio =
+    analyticsIncome === 0
+      ? 0
+      : (analyticsExpenses / analyticsIncome) * 100;
+  const analyticsMonthLabel = new Date(
+    `${analyticsMonth}-01T00:00:00`,
+  ).toLocaleDateString("en-PH", {
+    month: "long",
+    year: "numeric",
+  });
+
+  const analyticsMonthlyData = Object.values(
+    analyticsTransactions.reduce((totals, transaction) => {
+      const month = transaction.transaction_date.slice(0, 7);
+      if (!totals[month]) totals[month] = { month, income: 0, expenses: 0 };
+      if (transaction.amount > 0) totals[month].income += transaction.amount;
+      else totals[month].expenses += -transaction.amount;
+      return totals;
+    }, {}),
+  ).sort((a, b) => a.month.localeCompare(b.month));
+
+  const [calendarYear, calendarMonthNumber] = calendarMonth
+    .split("-")
+    .map(Number);
+  const calendarMonthIndex = calendarMonthNumber - 1;
+  const calendarMonthStart = new Date(
+    calendarYear,
+    calendarMonthIndex,
+    1,
+  );
+  const calendarDaysInMonth = new Date(
+    calendarYear,
+    calendarMonthNumber,
+    0,
+  ).getDate();
+  const calendarOffset = (calendarMonthStart.getDay() + 6) % 7;
+  const calendarCellCount =
+    Math.ceil((calendarOffset + calendarDaysInMonth) / 7) * 7;
+  const calendarDays = Array.from({ length: calendarCellCount }, (_, index) => {
+    const day = index - calendarOffset + 1;
+    return day > 0 && day <= calendarDaysInMonth ? day : null;
+  });
+  const calendarTransactionsByDate = transactions.reduce(
+    (byDate, transaction) => {
+      const key = transaction.transaction_date;
+      if (!byDate[key]) byDate[key] = { income: 0, expenses: 0 };
+      if (transaction.amount > 0) byDate[key].income += transaction.amount;
+      else byDate[key].expenses += -transaction.amount;
+      return byDate;
+    },
+    {},
+  );
+
+  const filtered = transactions.filter(
+    (t) =>
+      t.name.toLowerCase().includes(searchTerm.toLowerCase()) &&
+      (filter === "all" || (filter === "income" ? t.amount > 0 : t.amount < 0)) &&
+      (!homeStartDate || t.transaction_date >= homeStartDate) &&
+      (!homeEndDate || t.transaction_date <= homeEndDate) &&
+      (categoryFilter === "all" || t.category === categoryFilter),
+  );
+  const filteredTotal = filtered.reduce(
+    (total, transaction) => total + transaction.amount,
+    0,
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageItems = filtered.slice(
+    (safePage - 1) * PER_PAGE,
+    safePage * PER_PAGE,
+  );
+
+  const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+
+  function openNew() {
+    setEditingId(null);
+    setErrorMessage("");
+    setForm(emptyForm());
+  }
+
+  function startEditing(t) {
+    setEditingId(t.id);
+    setErrorMessage("");
+    setForm({
+      type: t.amount > 0 ? "income" : "expense",
+      name: t.name,
+      // "Income" is not an expense category, so fall back to an available one
+      category: categories.includes(t.category) ? t.category : categories[0],
+      amount: String(Math.abs(t.amount)),
+      date: t.transaction_date,
+    });
+  }
+
+  async function saveTransaction(e) {
+    e.preventDefault();
+    const value = Number(form.amount);
+    if (saving) return;
+    if (!form.name.trim() || !Number.isFinite(value) || value <= 0) {
+      setErrorMessage("Enter a description and an amount above 0.");
+      return;
+    }
+
+    setSaving(true);
+    setErrorMessage("");
+
+    const row = {
+      name: form.name.trim(),
+      category: form.type === "income" ? "Income" : form.category,
+      type: form.type,
+      amount: value,
+      transaction_date: form.date,
+    };
+    const table = supabase.from("transactions");
+    const query = editingId
+      ? table.update(row).eq("id", editingId)
+      : table.insert({ ...row, user_id: userId });
+    const { data, error } = await query.select().single();
+
+    setSaving(false);
+    if (error) {
+      setErrorMessage(error.message);
+      return;
+    }
+
+    const saved = fromRow(data);
+    setTransactions((prev) =>
+      [saved, ...prev.filter((t) => t.id !== saved.id)].sort(newestFirst),
+    );
+    setForm(null);
+  }
+
+  async function deleteTransaction(t) {
+    if (!window.confirm(`Delete "${t.name}"?`)) return;
+    setErrorMessage("");
+    const { error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", t.id);
+    if (error) setErrorMessage(error.message);
+    else setTransactions((prev) => prev.filter((x) => x.id !== t.id));
+  }
+
+  async function clearAllTransactions() {
+    if (
+      !window.confirm(
+        "Permanently delete all your transactions? This cannot be undone. Your account will remain active.",
+      )
+    ) {
+      return;
+    }
+
+    setClearingTransactions(true);
+    setErrorMessage("");
+    try {
+      const { error } = await supabase
+        .from("transactions")
+        .delete()
+        .eq("user_id", userId);
+      if (error) {
+        setErrorMessage(error.message);
         return;
       }
 
-      setLoadingTransactions(true);
-      setErrorMessage("");
-
-      const { data, error } = await supabase
-        .from("transactions")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (error) {
-        setErrorMessage(error.message);
-      } else {
-        const formattedTransactions = data.map((transaction) => ({
-          id: transaction.id,
-          name: transaction.name,
-          category: transaction.category,
-          amount:
-            transaction.type === "income"
-              ? Number(transaction.amount)
-              : -Number(transaction.amount),
-          transaction_date: transaction.transaction_date,
-        }));
-
-        setTransactions(formattedTransactions);
-      }
-
-      setLoadingTransactions(false);
-    }
-
-    fetchTransactions();
-  }, [session]);
-
-  const income = transactions
-    .filter((t) => t.amount > 0)
-    .reduce((sum, t) => sum + t.amount, 0);
-
-  const expenses = transactions
-    .filter((t) => t.amount < 0)
-    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-
-  const balance = income - expenses;
-
-  const categoryData = transactions
-    .filter((transaction) => transaction.amount < 0)
-    .reduce((categories, transaction) => {
-      const category = transaction.category;
-      const amount = Math.abs(transaction.amount);
-
-      const existingCategory = categories.find(
-        (item) => item.name === category,
+      setTransactions([]);
+      setSearchTerm("");
+      setFilter("all");
+      setCategoryFilter("all");
+      setHomeStartDate("");
+      setHomeEndDate("");
+      setCurrentPage(1);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Unable to clear transactions.",
       );
-
-      if (existingCategory) {
-        existingCategory.amount += amount;
-      } else {
-        categories.push({
-          name: category,
-          amount: amount,
-        });
-      }
-
-      return categories;
-    }, []);
-
-  const incomeExpenseData = [
-    { name: "Income", amount: income },
-    { name: "Expenses", amount: expenses },
-  ];
-
-  const chartColors = [
-    "#193B2D",
-    "#4F8065",
-    "#91B99E",
-    "#C3D9C8",
-    "#E5B567",
-    "#D98B73",
-    "#8296A8",
-  ];
-
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredTransactions.length / transactionsPerPage),
-  );
-
-  const startIndex = (currentPage - 1) * transactionsPerPage;
-
-  const currentTransactions = filteredTransactions.slice(
-    startIndex,
-    startIndex + transactionsPerPage,
-  );
-
-  function resetForm() {
-    setEditingTransaction(null);
-    setName("");
-    setAmount("");
-    setCategory("Food");
-    setType("expense");
-    setTransactionDate(new Date().toLocaleDateString("en-CA"));
-    setShowForm(false);
+    } finally {
+      setClearingTransactions(false);
+    }
   }
 
-  async function addTransaction(e) {
-    e.preventDefault();
-
-    const value = Number(amount);
-
-    if (!name.trim() || !Number.isFinite(value) || value <= 0) {
+  function addCategory() {
+    const name = newCategoryName.trim();
+    if (!name) {
+      setCategorySettingsError("Enter a category name.");
+      return;
+    }
+    if (name.toLowerCase() === "income") {
+      setCategorySettingsError('"Income" is reserved for income transactions.');
+      return;
+    }
+    if (
+      categories.some(
+        (category) => category.toLowerCase() === name.toLowerCase(),
+      )
+    ) {
+      setCategorySettingsError("That category already exists.");
       return;
     }
 
-    setErrorMessage("");
-
-    const newTransaction = {
-      user_id: session.user.id,
-      name: name.trim(),
-      category: type === "income" ? "Income" : category,
-      type: type,
-      amount: value,
-      transaction_date: transactionDate,
-    };
-
-    const { data, error } = await supabase
-      .from("transactions")
-      .insert([newTransaction])
-      .select()
-      .single();
-
-    if (error) {
-      setErrorMessage(error.message);
-      return;
-    }
-
-    const formattedTransaction = {
-      id: data.id,
-      name: data.name,
-      category: data.category,
-      amount:
-        data.type === "income" ? Number(data.amount) : -Number(data.amount),
-      transaction_date: data.transaction_date,
-    };
-
-    setTransactions((prev) => [formattedTransaction, ...prev]);
-    resetForm();
+    setCategories((current) => [...current, name]);
+    setCategoryColors((current) => ({
+      ...current,
+      [name]: {
+        background: `${newCategoryColor}22`,
+        text: newCategoryColor,
+      },
+    }));
+    setNewCategoryName("");
+    setCategorySettingsError("");
   }
 
-  async function deleteTransaction(id) {
-    setErrorMessage("");
-
-    const { error } = await supabase.from("transactions").delete().eq("id", id);
-
-    if (error) {
-      setErrorMessage(error.message);
+  function removeCategory(name) {
+    if (categories.length <= 1) return;
+    if (
+      !window.confirm(
+        `Remove "${name}" from your category choices? Existing transactions will keep this category.`,
+      )
+    ) {
       return;
     }
 
-    setTransactions((prev) =>
-      prev.filter((transaction) => transaction.id !== id),
+    setCategories((current) => current.filter((category) => category !== name));
+    setCategoryColors((current) => {
+      const next = { ...current };
+      delete next[name];
+      return next;
+    });
+    if (categoryFilter === name) setCategoryFilter("all");
+    if (analyticsCategoryFilter === name) setAnalyticsCategoryFilter("all");
+  }
+
+  function updateCategoryColor(name, color) {
+    setCategoryColors((current) => ({
+      ...current,
+      [name]: { background: `${color}22`, text: color },
+    }));
+  }
+
+  function resetCategorySettings() {
+    if (
+      !window.confirm(
+        "Reset categories and colors to defaults? Existing transactions will not be changed.",
+      )
+    ) {
+      return;
+    }
+
+    setCategories([...DEFAULT_CATEGORIES]);
+    setCategoryColors({ ...DEFAULT_CATEGORY_COLORS });
+    setCategoryFilter("all");
+    setAnalyticsCategoryFilter("all");
+    setNewCategoryName("");
+    setCategorySettingsError("");
+  }
+
+  function resetTransactionSymbols() {
+    if (!window.confirm("Reset the income and expense symbols to their defaults?")) {
+      return;
+    }
+
+    setTransactionSymbols({ ...DEFAULT_TRANSACTION_SYMBOLS });
+    setSymbolSettingsError("");
+  }
+
+  function exportCSV() {
+    // Quote every cell, and stop spreadsheets from running text as a formula
+    const cell = (v) =>
+      `"${String(v)
+        .replace(/^[=+\-@]/, "'$&")
+        .replace(/"/g, '""')}"`;
+    const rows = [
+      ["Date", "Description", "Category", "Type", "Amount"],
+      ...transactions.map((t) => [
+        t.transaction_date,
+        t.name,
+        t.category,
+        t.amount > 0 ? "income" : "expense",
+        Math.abs(t.amount),
+      ]),
+    ];
+    const csv = rows.map((r) => r.map(cell).join(",")).join("\n");
+    const url = URL.createObjectURL(
+      new Blob(["\ufeff" + csv], { type: "text/csv" }),
     );
-  }
-
-  function startEditing(transaction) {
-    setEditingTransaction(transaction);
-
-    setName(transaction.name);
-    setCategory(transaction.category);
-
-    setType(transaction.amount > 0 ? "income" : "expense");
-    setAmount(Math.abs(transaction.amount).toString());
-
-    setTransactionDate(transaction.transaction_date);
-
-    setShowForm(true);
-  }
-
-  async function updateTransaction(e) {
-    e.preventDefault();
-
-    const value = Number(amount);
-
-    if (!name.trim() || !Number.isFinite(value) || value <= 0) {
-      return;
-    }
-
-    setErrorMessage("");
-
-    const updatedTransaction = {
-      name: name.trim(),
-      category: type === "income" ? "Income" : category,
-      type: type,
-      amount: value,
-      transaction_date: transactionDate,
-    };
-
-    const { error } = await supabase
-      .from("transactions")
-      .update(updatedTransaction)
-      .eq("id", editingTransaction.id);
-
-    if (error) {
-      setErrorMessage(error.message);
-      return;
-    }
-
-    const formattedTransaction = {
-      id: editingTransaction.id,
-      name: updatedTransaction.name,
-      category: updatedTransaction.category,
-      amount: type === "income" ? value : -value,
-      transaction_date: updatedTransaction.transaction_date,
-    };
-
-    setTransactions((prev) =>
-      prev.map((transaction) =>
-        transaction.id === editingTransaction.id
-          ? formattedTransaction
-          : transaction,
-      ),
-    );
-
-    resetForm();
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `penny-${today()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleLogout() {
     const { error } = await supabase.auth.signOut();
-
-    if (error) {
-      setErrorMessage(error.message);
-    }
+    if (error) setErrorMessage(error.message);
   }
 
-  if (checkingAuth) {
-    return <div className="p-8">Loading Penny...</div>;
-  }
+  if (checkingAuth) return <div className="p-8">Loading Penny...</div>;
+  if (!session) return <Auth />;
 
-  if (!session) {
-    return <Auth />;
-  }
+  const transactionList = (items) => (
+    <div className="space-y-3">
+      {loading ? (
+        <p className="text-gray-500 text-center py-6">
+          Loading transactions...
+        </p>
+      ) : items.length === 0 ? (
+        <p className="text-gray-500 text-center py-6">
+          {transactions.length
+            ? "No matching transactions."
+            : "No transactions yet. Add your first one!"}
+        </p>
+      ) : (
+        items.map((t, i) => {
+          const type = t.amount > 0 ? "income" : "expense";
+          const SymbolIcon =
+            TRANSACTION_SYMBOL_OPTIONS[type].find(
+              (option) => option.value === transactionSymbols[type],
+            )?.Icon ?? TRANSACTION_SYMBOL_OPTIONS[type][0].Icon;
+
+          return (
+            <div
+              key={t.id}
+              className={`rounded-2xl p-4 flex justify-between items-center gap-2 shadow-md border border-transparent ${
+                i % 2
+                  ? darkMode
+                    ? "bg-[#40564C]"
+                    : "bg-[#D5E1D8]"
+                  : cardBackground
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: categoryColor(t.category).background,
+                  }}
+                  aria-hidden="true"
+                >
+                  <SymbolIcon
+                    size={22}
+                    style={{ color: categoryColor(t.category).text }}
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-bold truncate">{t.name}</p>
+                  <p className="text-sm text-gray-500">
+                    {t.amount > 0 ? (
+                      "Income"
+                    ) : (
+                      <>
+                        Expense{" - "}
+                        <span
+                          className="font-bold"
+                          style={{
+                            color: categoryColor(t.category).text,
+                          }}
+                        >
+                          {t.category}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                  <p className="text-xs text-gray-400 mt-1">
+                    {t.transaction_date}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <p
+                  className={`font-bold ${t.amount > 0 ? "text-green-600" : darkMode ? "text-gray-100" : "text-gray-800"}`}
+                >
+                  {t.amount > 0 && "+"}
+                  {peso(t.amount)}
+                </p>
+                <button
+                  onClick={() => startEditing(t)}
+                  className="text-blue-500 p-2"
+                  aria-label="Edit transaction"
+                >
+                  <Pencil size={18} />
+                </button>
+                <button
+                  onClick={() => deleteTransaction(t)}
+                  className="text-red-500 p-2"
+                  aria-label="Delete transaction"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+
+  const noData = (
+    <p className="text-sm text-gray-500 text-center py-10">
+      No data available yet.
+    </p>
+  );
+  const pageBackground = darkMode ? "bg-[#10251D]" : "bg-[#F5F6F2]";
+  const pageText = darkMode ? "text-gray-100" : "text-[#193B2D]";
+  const cardBackground = darkMode ? "bg-[#24352F]" : "bg-white";
+  const inputBackground = darkMode
+    ? "bg-[#24352F] text-gray-100 border-[#40564C]"
+    : "bg-white text-[#193B2D] border-gray-200";
+  const categoryColor = (name) =>
+    categoryColors[name] ?? DEFAULT_CATEGORY_COLORS.Other;
 
   return (
-    <div className="min-h-screen bg-[#F5F6F2] text-[#193B2D] pb-44">
+    <div className={`min-h-screen ${pageBackground} ${pageText} pb-44`}>
       <header className="max-w-lg mx-auto flex justify-between items-center px-6 py-5">
         <div>
           <p className="text-sm text-gray-500">Welcome back,</p>
           <h1 className="text-2xl font-bold">Penny.</h1>
+          <p className="text-xs text-gray-500 mt-1">
+            {new Date().toLocaleDateString("en-PH", {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+              year: "numeric",
+            })}
+          </p>
         </div>
         <div className="flex items-center gap-3">
           <div className="bg-[#193B2D] p-3 rounded-full text-white">
             <Wallet size={22} />
           </div>
-
           <button
             onClick={handleLogout}
-            className="p-3 rounded-full bg-white text-gray-600 hover:text-red-500"
-            title="Logout"
+            className={`p-3 rounded-full ${cardBackground} text-gray-500 hover:text-red-500`}
+            aria-label="Log out"
           >
             <LogOut size={20} />
           </button>
         </div>
       </header>
 
-      <main className="px-5 max-w-lg mx-auto">
-        <section className="bg-[#193B2D] text-white rounded-3xl p-6 shadow-lg">
-          <p className="text-sm text-gray-300">Available Balance</p>
-          <h2 className="text-4xl font-bold mt-2">
-            ₱
-            {balance.toLocaleString("en-PH", {
-              minimumFractionDigits: 2,
-            })}
-          </h2>
+      <main className="px-5 max-w-lg mx-auto space-y-6">
+        {errorMessage && !form && (
+          <p className="text-red-600 text-sm">{errorMessage}</p>
+        )}
 
-          <div className="grid grid-cols-2 gap-4 mt-8">
-            <div>
-              <div className="flex items-center gap-2 text-green-300 text-sm">
-                <TrendingUp size={16} /> Income
+        {page === "home" && (
+          <>
+            <section className="bg-[#193B2D] text-white rounded-3xl p-6 shadow-lg">
+              <p className="text-sm text-gray-300">Available Balance</p>
+              <h2 className="text-4xl font-bold mt-2 break-words">
+                {peso(balance)}
+              </h2>
+              <div className="grid grid-cols-2 gap-4 mt-8">
+                <div>
+                  <div className="flex items-center gap-2 text-green-300 text-sm">
+                    <TrendingUp size={16} /> Income
+                  </div>
+                  <p className="text-xl font-semibold mt-1">{peso(income)}</p>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 text-red-300 text-sm">
+                    <TrendingDown size={16} /> Expenses
+                  </div>
+                  <p className="text-xl font-semibold mt-1">{peso(expenses)}</p>
+                </div>
               </div>
-              <p className="text-xl font-semibold mt-1">
-                ₱{income.toLocaleString("en-PH")}
-              </p>
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2 text-red-300 text-sm">
-                <TrendingDown size={16} /> Expenses
+            </section>
+            <section className="grid grid-cols-2 gap-3">
+              <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
+                <p className="text-xs text-gray-500">Gained This Month</p>
+                <p className="font-bold mt-1 break-words">
+                  {peso(monthlyIncome)}
+                </p>
+                <p className="text-xs text-gray-400 mt-1">{monthLabel}</p>
               </div>
-              <p className="text-xl font-semibold mt-1">
-                ₱{expenses.toLocaleString("en-PH")}
-              </p>
-            </div>
-          </div>
-        </section>
+              <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
+                <p className="text-xs text-gray-500">Spent This Week</p>
+                <p className="font-bold mt-1 break-words">
+                  {peso(weekExpenses)}
+                </p>
+                <p className="text-xs text-gray-400 mt-1">{weekRangeLabel}</p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
+                <p className="text-xs text-gray-500">Spent This Month</p>
+                <p className="font-bold mt-1 break-words">
+                  {peso(monthlyExpenses)}
+                </p>
+                <p className="text-xs text-gray-400 mt-1">{monthLabel}</p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
+                <p className="text-xs text-gray-500">Vs. Last Month</p>
+                <p
+                  className={`font-bold mt-1 ${
+                    expenseChange > 0 ? "text-red-500" : "text-green-600"
+                  }`}
+                >
+                  {expenseChange > 0 ? "+" : ""}
+                  {expenseChange.toFixed(0)}%
+                </p>
+              </div>
+            </section>
+          </>
+        )}
 
-        <section className="mt-8 space-y-5">
-          <h3 className="text-lg font-bold">Financial Analytics</h3>
-
-          {/* Spending by Category */}
-          <div className="bg-white rounded-3xl p-5 shadow-sm">
-            <h4 className="font-semibold mb-2">Spending by Category</h4>
-
-            {categoryData.length === 0 ? (
-              <p className="text-sm text-gray-500 text-center py-10">
-                No expense data available yet.
-              </p>
-            ) : (
-              <ResponsiveContainer width="100%" height={260}>
-                <RechartsPieChart>
-                  <Pie
-                    data={categoryData}
-                    dataKey="amount"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={85}
-                    label
-                  >
-                    {categoryData.map((entry, index) => (
-                      <Cell
-                        key={entry.name}
-                        fill={chartColors[index % chartColors.length]}
-                      />
-                    ))}
-                  </Pie>
-
-                  <Tooltip
-                    formatter={(value) =>
-                      `₱${Number(value).toLocaleString("en-PH")}`
+        {page === "calendar" && (
+          <section className="space-y-5">
+            <h3 className="text-lg font-bold">Calendar</h3>
+            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
+              <label className="block text-sm font-medium mb-4">
+                Choose month
+                <input
+                  type="month"
+                  value={calendarMonth}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      setCalendarMonth(event.target.value);
                     }
+                  }}
+                  className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                />
+              </label>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 mb-4 text-xs text-gray-500">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-green-200" />
+                  Income
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-red-200" />
+                  Expenses
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`w-3 h-3 rounded-sm ${
+                      darkMode ? "bg-gray-600" : "bg-gray-200"
+                    }`}
                   />
-                  <Legend />
-                </RechartsPieChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </section>
+                  No activity
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1.5 text-center">
+                {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                  (weekday) => (
+                    <div
+                      key={weekday}
+                      className="py-1 text-[11px] font-semibold text-gray-500"
+                    >
+                      {weekday}
+                    </div>
+                  ),
+                )}
+                {calendarDays.map((day, index) => {
+                  if (day === null) {
+                    return <div key={`empty-${index}`} />;
+                  }
+                  const key = dateKey(
+                    new Date(calendarYear, calendarMonthIndex, day),
+                  );
+                  const totals = calendarTransactionsByDate[key];
+                  const hasIncome = Boolean(totals?.income);
+                  const hasExpenses = Boolean(totals?.expenses);
+                  const background = hasIncome && hasExpenses
+                    ? "linear-gradient(135deg, #DCFCE7 0 50%, #FEE2E2 50% 100%)"
+                    : hasIncome
+                      ? "#DCFCE7"
+                      : hasExpenses
+                        ? "#FEE2E2"
+                        : darkMode
+                          ? "#37443E"
+                          : "#E5E7EB";
+                  const compact = (value) =>
+                    `₱${Number(value).toLocaleString("en-PH", {
+                      notation: "compact",
+                      maximumFractionDigits: 1,
+                    })}`;
 
-        <section className="mt-8">
-          <div className="mb-4 space-y-4">
-            <h3 className="text-lg font-bold">Recent Transactions</h3>
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setHomeStartDate(key);
+                        setHomeEndDate(key);
+                        setSearchTerm("");
+                        setFilter("all");
+                        setCategoryFilter("all");
+                        setCurrentPage(1);
+                        setFiltersOpen(false);
+                        setPage("home");
+                      }}
+                      title={
+                        totals
+                          ? `${key} · Income: ${peso(totals.income)} · Expenses: ${peso(totals.expenses)}`
+                          : `${key} · No transactions`
+                      }
+                      aria-label={`${key}${totals ? `, income ${peso(totals.income)}, expenses ${peso(totals.expenses)}` : ", no transactions"}`}
+                      className="min-w-0 min-h-[68px] rounded-lg p-1 text-left hover:ring-2 hover:ring-[#4F8065] focus:outline-none focus:ring-2 focus:ring-[#4F8065]"
+                      style={{ background }}
+                    >
+                      <span className="block text-xs font-semibold">{day}</span>
+                      {hasIncome && (
+                        <span className="block truncate text-[9px] leading-3 text-green-800">
+                          +{compact(totals.income)}
+                        </span>
+                      )}
+                      {hasExpenses && (
+                        <span className="block truncate text-[9px] leading-3 text-red-800">
+                          -{compact(totals.expenses)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Search transactions..."
-              className="w-full bg-white rounded-xl p-3 border border-gray-200 outline-none focus:border-[#193B2D]"
-            />
+        {page === "analytics" && (
+          <section className="space-y-5">
+            <h3 className="text-lg font-bold">Financial Analytics</h3>
+            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <h4 className="font-semibold">Period</h4>
+                {(analyticsStartDate ||
+                  analyticsEndDate ||
+                  analyticsMonth ||
+                  analyticsCategoryFilter !== "all") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnalyticsStartDate("");
+                      setAnalyticsEndDate("");
+                      setAnalyticsMonth("");
+                      setAnalyticsCategoryFilter("all");
+                    }}
+                    className="text-sm font-semibold text-[#193B2D]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <label className="block text-sm text-gray-500 mb-3">
+                Month
+                <input
+                  type="month"
+                  value={analyticsMonth}
+                  onChange={(event) => {
+                    setAnalyticsMonth(event.target.value);
+                    setAnalyticsStartDate("");
+                    setAnalyticsEndDate("");
+                  }}
+                  className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                />
+              </label>
+              <label className="block text-sm text-gray-500 mb-3">
+                Category
+                <select
+                  value={analyticsCategoryFilter}
+                  onChange={(event) =>
+                    setAnalyticsCategoryFilter(event.target.value)
+                  }
+                  className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                >
+                  <option value="all">All categories</option>
+                  {categories.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-sm text-gray-500">
+                  From
+                  <input
+                    type="date"
+                    value={analyticsStartDate}
+                    max={analyticsEndDate || undefined}
+                    onChange={(event) => {
+                      setAnalyticsStartDate(event.target.value);
+                      setAnalyticsMonth("");
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  />
+                </label>
+                <label className="text-sm text-gray-500">
+                  To
+                  <input
+                    type="date"
+                    value={analyticsEndDate}
+                    min={analyticsStartDate || undefined}
+                    onChange={(event) => {
+                      setAnalyticsEndDate(event.target.value);
+                      setAnalyticsMonth("");
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  />
+                </label>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm col-span-2`}>
+                <p className="text-sm text-gray-500">Selected Period</p>
+                <p className="text-lg font-bold mt-1">
+                  {analyticsMonth
+                    ? analyticsMonthLabel
+                    : analyticsStartDate || analyticsEndDate
+                      ? "Custom date range"
+                      : "All time"}
+                </p>
+                {analyticsCategoryFilter !== "all" && (
+                  <p
+                    className="text-sm font-semibold mt-1"
+                    style={{
+                      color:
+                        categoryColor(analyticsCategoryFilter).text,
+                    }}
+                  >
+                    Category: {analyticsCategoryFilter}
+                  </p>
+                )}
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Savings Rate</p>
+                <p className="text-2xl font-bold mt-1">
+                  {analyticsSavingsRate.toFixed(1)}%
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Avg. Expense</p>
+                <p className="text-xl font-bold mt-1">
+                  {peso(analyticsAverageExpense)}
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Avg. Income</p>
+                <p className="text-xl font-bold mt-1">
+                  {peso(analyticsAverageIncome)}
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Top Category</p>
+                <p className="text-lg font-bold mt-1 truncate">
+                  {analyticsTopCategory ? analyticsTopCategory.name : "No expenses"}
+                </p>
+                {analyticsTopCategory && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    {peso(analyticsTopCategory.amount)} ·{" "}
+                    {analyticsExpenses === 0
+                      ? "0"
+                      : (
+                          (analyticsTopCategory.amount / analyticsExpenses) *
+                          100
+                        ).toFixed(1)}
+                    % of spending
+                  </p>
+                )}
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Expense Ratio</p>
+                <p className="text-2xl font-bold mt-1">
+                  {analyticsExpenseRatio.toFixed(1)}%
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Largest Expense</p>
+                <p className="text-xl font-bold mt-1">
+                  {peso(
+                    analyticsLargestExpenseTransaction
+                      ? -analyticsLargestExpenseTransaction.amount
+                      : 0,
+                  )}
+                </p>
+                {analyticsLargestExpenseTransaction && (
+                  <p className="mt-1 truncate text-xs text-gray-500">
+                    {analyticsLargestExpenseTransaction.name}
+                  </p>
+                )}
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Transactions</p>
+                <p className="text-2xl font-bold mt-1">
+                  {analyticsTransactions.length}
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Net Cash Flow</p>
+                <p
+                  className={`text-xl font-bold mt-1 ${
+                    analyticsBalance >= 0 ? "text-green-600" : "text-red-500"
+                  }`}
+                >
+                  {peso(analyticsBalance)}
+                </p>
+              </div>
+            </div>
+            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
+              <h4 className="font-semibold mb-2">Spending by Category</h4>
+              {analyticsCategoryData.length === 0 ? (
+                noData
+              ) : (
+                <>
+                  <div className="space-y-2 mb-4">
+                    {analyticsCategoryData.map((entry) => (
+                      <div
+                        key={entry.name}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                categoryColor(entry.name).text,
+                            }}
+                          />
+                          <span className="text-sm truncate">{entry.name}</span>
+                        </div>
+                        <span className="font-semibold text-sm shrink-0">
+                          {peso(entry.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <RechartsPieChart>
+                      <Pie
+                        data={analyticsCategoryData}
+                        dataKey="amount"
+                        nameKey="name"
+                        outerRadius={85}
+                        label={({ name, percent }) =>
+                          `${name} ${(percent * 100).toFixed(0)}%`
+                        }
+                      >
+                        {analyticsCategoryData.map((entry) => (
+                          <Cell
+                            key={entry.name}
+                            fill={
+                              categoryColor(entry.name).text
+                            }
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(v) => peso(Number(v))} />
+                      <Legend />
+                    </RechartsPieChart>
+                  </ResponsiveContainer>
+                </>
+              )}
+            </div>
+            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
+              <h4 className="font-semibold mb-2">Income vs Expenses</h4>
+              {analyticsTransactions.length === 0 ? (
+                noData
+              ) : (
+                <ResponsiveContainer width="100%" height={240}>
+                  <BarChart
+                    data={[
+                      { name: "Income", amount: analyticsIncome },
+                      { name: "Expenses", amount: analyticsExpenses },
+                    ]}
+                    layout="vertical"
+                    margin={{ top: 10, right: 28, left: 8, bottom: 5 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      type="number"
+                      tickFormatter={(value) =>
+                        `₱${Number(value).toLocaleString("en-PH", {
+                          maximumFractionDigits: 0,
+                        })}`
+                      }
+                    />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={78}
+                      tick={{ fontSize: 12 }}
+                    />
+                    <Tooltip formatter={(v) => peso(Number(v))} />
+                    <Bar dataKey="amount" radius={[0, 8, 8, 0]} barSize={34}>
+                      <Cell fill="#4F8065" />
+                      <Cell fill="#D98B73" />
+                      <LabelList
+                        dataKey="amount"
+                        position="top"
+                        formatter={(value) => peso(Number(value))}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
+              <h4 className="font-semibold mb-2">Monthly Cash Flow</h4>
+              {analyticsMonthlyData.length === 0 ? (
+                noData
+              ) : (
+                <ResponsiveContainer width="100%" height={260}>
+                  <BarChart
+                    data={analyticsMonthlyData}
+                    margin={{ top: 20, right: 8, left: 0, bottom: 5 }}
+                    barGap={6}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      dataKey="month"
+                      tickFormatter={(month) =>
+                        new Date(`${month}-01T00:00:00`).toLocaleDateString(
+                          "en-PH",
+                          { month: "short", year: "2-digit" },
+                        )
+                      }
+                    />
+                    <YAxis width={70} tickFormatter={(value) => peso(Number(value))} />
+                    <Tooltip formatter={(v) => peso(Number(v))} />
+                    <Legend />
+                    <Bar
+                      dataKey="income"
+                      name="Income"
+                      fill="#4F8065"
+                      radius={[6, 6, 0, 0]}
+                    >
+                      <LabelList
+                        dataKey="income"
+                        position="top"
+                        formatter={(value) => peso(Number(value))}
+                      />
+                    </Bar>
+                    <Bar
+                      dataKey="expenses"
+                      name="Expenses"
+                      fill="#D98B73"
+                      radius={[6, 6, 0, 0]}
+                    >
+                      <LabelList
+                        dataKey="expenses"
+                        position="top"
+                        formatter={(value) => peso(Number(value))}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </section>
+        )}
 
-            <div className="flex gap-2">
-              {["all", "income", "expense"].map((filter) => (
-                <button
-                  key={filter}
-                  onClick={() => {
-                    setTransactionFilter(filter);
+        {page === "home" && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Recent Transactions</h3>
+              <p className="text-sm text-gray-500">
+                {filtered.length} {filtered.length === 1 ? "entry" : "entries"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((open) => !open)}
+              aria-expanded={filtersOpen}
+              className={`w-full flex items-center justify-between rounded-xl px-4 py-3 font-semibold ${cardBackground}`}
+            >
+              <span>Filters</span>
+              <span className="text-[#4F8065]">{filtersOpen ? "Hide" : "Show"}</span>
+            </button>
+            {filtersOpen && (
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm space-y-4`}>
+                <input
+                  value={searchTerm}
+                  onChange={(event) => {
+                    setSearchTerm(event.target.value);
                     setCurrentPage(1);
                   }}
-                  className={`flex-1 py-2 rounded-xl text-sm font-semibold capitalize ${
-                    transactionFilter === filter
-                      ? "bg-[#193B2D] text-white"
-                      : "bg-white text-gray-500"
-                  }`}
-                >
-                  {filter === "all" ? "All" : filter}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {errorMessage && (
-            <p className="text-red-600 text-sm mb-3">{errorMessage}</p>
-          )}
-
-          <div className="space-y-3">
-            {loadingTransactions ? (
-              <p className="text-gray-500 text-center py-6">
-                Loading transactions...
-              </p>
-            ) : filteredTransactions.length === 0 ? (
-              <p className="text-gray-500 text-center py-6">
-                No transactions yet. Add your first one!
-              </p>
-            ) : (
-              currentTransactions.map((transaction, index) => (
-                <div
-                  key={transaction.id}
-                  className={`rounded-4xl p-4 flex justify-between items-center shadow-md border ${
-                    index % 2 === 1 ? "bg-[#EAF3ED]" : "bg-white"
-                  }`}
-                >
-                  <div>
-                    <p className="font-bold">{transaction.name}</p>
-                    <p className="text-sm text-gray-500">
-                      {transaction.category}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      {transaction.transaction_date}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <p
-                      className={`font-bold ${
-                        transaction.amount > 0
-                          ? "text-green-600"
-                          : "text-gray-800"
-                      }`}
-                    >
-                      {transaction.amount > 0 ? "+" : "-"}₱
-                      {Math.abs(transaction.amount).toLocaleString("en-PH")}
-                    </p>
-
-                    <button
-                      onClick={() => startEditing(transaction)}
-                      className="text-blue-500 hover:text-blue-700 p-2"
-                      title="Edit transaction"
-                    >
-                      <Pencil size={18} />
-                    </button>
-
-                    <button
-                      onClick={() => deleteTransaction(transaction.id)}
-                      className="text-red-500 hover:text-red-700 p-2"
-                      title="Delete transaction"
-                    >
-                      <X size={18} />
-                    </button>
+                  placeholder="Search transactions..."
+                  className={`w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                />
+                <div>
+                  <p className="text-xs text-gray-500 mb-2">Type</p>
+                  <div className="flex gap-2">
+                    {["all", "income", "expense"].map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => {
+                          setFilter(type);
+                          setCurrentPage(1);
+                        }}
+                        className={`flex-1 py-2 rounded-xl text-sm font-semibold capitalize ${
+                          filter === type
+                            ? "bg-[#193B2D] text-white"
+                            : darkMode
+                              ? "bg-[#40564C] text-gray-300"
+                              : "bg-gray-100 text-gray-500"
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))
+                <label className="block text-xs text-gray-500">
+                  Category
+                  <select
+                    value={categoryFilter}
+                    onChange={(event) => {
+                      setCategoryFilter(event.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 text-sm outline-none ${inputBackground}`}
+                  >
+                    <option value="all">All categories</option>
+                    {categories.map((category) => (
+                      <option key={category} value={category}>
+                        {category}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-xs text-gray-500">Date range</p>
+                    {(homeStartDate || homeEndDate) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHomeStartDate("");
+                          setHomeEndDate("");
+                          setCurrentPage(1);
+                        }}
+                        className="text-xs font-semibold text-[#4F8065]"
+                      >
+                        Clear dates
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-xs text-gray-500">
+                      From
+                      <input
+                        type="date"
+                        value={homeStartDate}
+                        max={homeEndDate || undefined}
+                        onChange={(event) => {
+                          setHomeStartDate(event.target.value);
+                          setCurrentPage(1);
+                        }}
+                        className={`mt-1 w-full rounded-xl border p-2 text-sm outline-none ${inputBackground}`}
+                      />
+                    </label>
+                    <label className="text-xs text-gray-500">
+                      To
+                      <input
+                        type="date"
+                        value={homeEndDate}
+                        min={homeStartDate || undefined}
+                        onChange={(event) => {
+                          setHomeEndDate(event.target.value);
+                          setCurrentPage(1);
+                        }}
+                        className={`mt-1 w-full rounded-xl border p-2 text-sm outline-none ${inputBackground}`}
+                      />
+                    </label>
+                  </div>
+                </div>
+                {(searchTerm ||
+                  filter !== "all" ||
+                  categoryFilter !== "all" ||
+                  homeStartDate ||
+                  homeEndDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm("");
+                      setFilter("all");
+                      setCategoryFilter("all");
+                      setHomeStartDate("");
+                      setHomeEndDate("");
+                      setCurrentPage(1);
+                    }}
+                    className="w-full rounded-xl border border-gray-300 py-2 text-sm font-semibold"
+                  >
+                    Clear all filters
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-          {filteredTransactions.length > 0 && (
-            <div className="flex justify-between items-center mt-5">
-              <button
-                onClick={() => setCurrentPage((prev) => prev - 1)}
-                disabled={currentPage === 1}
-                className="px-4 py-2 rounded-xl bg-white text-[#193B2D] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Previous
-              </button>
+            {transactionList(pageItems)}
+            {filtered.length > 0 && (
+              <>
+                <div className="flex justify-between items-center">
+                  <button
+                    onClick={() => setCurrentPage(safePage - 1)}
+                    disabled={safePage === 1}
+                    className={`px-4 py-2 rounded-xl font-medium disabled:opacity-40 ${cardBackground}`}
+                  >
+                    Previous
+                  </button>
+                  <p className="text-sm text-gray-500">
+                    Page {safePage} of {totalPages}
+                  </p>
+                  <button
+                    onClick={() => setCurrentPage(safePage + 1)}
+                    disabled={safePage === totalPages}
+                    className="px-4 py-2 rounded-xl bg-[#193B2D] text-white font-medium disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+                <hr
+                  className={
+                    darkMode ? "border-[#40564C]" : "border-gray-200"
+                  }
+                />
+                <div className="flex justify-between items-center font-semibold">
+                  <span>Net total</span>
+                  <span>{peso(filteredTotal)}</span>
+                </div>
+              </>
+            )}
+          </section>
+        )}
 
-              <p className="text-sm text-gray-500">
-                Page {currentPage} of {totalPages}
-              </p>
-
-              <button
-                onClick={() => setCurrentPage((prev) => prev + 1)}
-                disabled={currentPage === totalPages}
-                className="px-4 py-2 rounded-xl bg-[#193B2D] text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+        {page === "settings" && (
+          <section className="space-y-3">
+            <h3 className="text-lg font-bold">Settings</h3>
+            <button
+              type="button"
+              onClick={() => setDarkMode((enabled) => !enabled)}
+              className={`w-full flex items-center justify-between rounded-2xl p-4 ${cardBackground}`}
+              aria-pressed={darkMode}
+            >
+              <div className="text-left">
+                <p className="font-semibold">Dark Mode</p>
+                <p className="text-sm text-gray-500">
+                  {darkMode ? "Enabled" : "Disabled"}
+                </p>
+              </div>
+              <span
+                role="switch"
+                aria-checked={darkMode}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-200 ${
+                  darkMode ? "bg-[#91B99E]" : "bg-gray-300"
+                }`}
               >
-                Next
+                <span
+                  className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200 ${
+                    darkMode ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </span>
+            </button>
+            <div className={`${cardBackground} rounded-2xl p-4`}>
+              <p className="text-sm text-gray-500">Signed in as</p>
+              <p className="font-semibold break-all">{session.user.email}</p>
+            </div>
+            <div className={`${cardBackground} rounded-2xl p-4 space-y-4`}>
+              <div>
+                <h4 className="font-semibold">Transaction Categories</h4>
+                <p className="mt-1 text-sm text-gray-500">
+                  Add categories, choose their colors, or remove categories from future selections.
+                  Existing transactions are kept.
+                </p>
+              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  addCategory();
+                }}
+                className="space-y-2"
+              >
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(event) => {
+                    setNewCategoryName(event.target.value);
+                    setCategorySettingsError("");
+                  }}
+                  maxLength={32}
+                  placeholder="New category name"
+                  aria-label="New category name"
+                  className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-[#193B2D] ${inputBackground}`}
+                />
+                <div className="flex items-center gap-3">
+                  <label className="flex flex-1 items-center gap-2 text-sm text-gray-500">
+                    Color
+                    <input
+                      type="color"
+                      value={newCategoryColor}
+                      onChange={(event) =>
+                        setNewCategoryColor(event.target.value)
+                      }
+                      aria-label="New category color"
+                      className="h-10 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#193B2D] px-4 py-2.5 text-sm font-semibold text-white"
+                  >
+                    Add category
+                  </button>
+                </div>
+                {categorySettingsError && (
+                  <p className="text-sm text-red-600" role="alert">
+                    {categorySettingsError}
+                  </p>
+                )}
+              </form>
+              <div className="space-y-2">
+                {categories.map((category) => (
+                  <div
+                    key={category}
+                    className={`flex items-center gap-3 rounded-xl p-3 ${
+                      darkMode ? "bg-[#1B2B25]" : "bg-gray-50"
+                    }`}
+                  >
+                    <span
+                      className="h-4 w-4 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: categoryColor(category).text,
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {category}
+                    </span>
+                    <input
+                      type="color"
+                      value={categoryColor(category).text}
+                      onChange={(event) =>
+                        updateCategoryColor(category, event.target.value)
+                      }
+                      aria-label={`Color for ${category}`}
+                      className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeCategory(category)}
+                      disabled={categories.length <= 1}
+                      aria-label={`Remove ${category} category`}
+                      title={`Remove ${category}`}
+                      className="rounded-lg p-2 text-red-500 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={resetCategorySettings}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold"
+              >
+                <RotateCcw size={16} />
+                Reset categories and colors
               </button>
             </div>
-          )}
-        </section>
+            <div className={`${cardBackground} rounded-2xl p-4 space-y-4`}>
+              <div>
+                <h4 className="font-semibold">Transaction Symbols</h4>
+                <p className="mt-1 text-sm text-gray-500">
+                  Choose the symbol shown for income and expense transactions.
+                  This preference is saved on this device.
+                </p>
+              </div>
+              {["income", "expense"].map((type) => (
+                <label
+                  key={type}
+                  className="block text-sm font-medium capitalize"
+                >
+                  {type} symbol
+                  <select
+                    value={transactionSymbols[type]}
+                    onChange={(event) => {
+                      setTransactionSymbols((current) => ({
+                        ...current,
+                        [type]: event.target.value,
+                      }));
+                      setSymbolSettingsError("");
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  >
+                    {TRANSACTION_SYMBOL_OPTIONS[type].map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              {symbolSettingsError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {symbolSettingsError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={resetTransactionSymbols}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold"
+              >
+                <RotateCcw size={16} />
+                Reset transaction symbols
+              </button>
+            </div>
+            <button
+              onClick={exportCSV}
+              disabled={!transactions.length}
+              className={`w-full flex items-center gap-3 rounded-2xl p-4 font-semibold disabled:opacity-40 ${cardBackground}`}
+            >
+              <Download size={20} /> Export transactions (CSV)
+            </button>
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
+              <p className="font-semibold text-red-700">Clear all information</p>
+              <p className="mt-1 text-sm text-red-600">
+                Permanently deletes your transactions. Your account will remain active.
+              </p>
+              <button
+                type="button"
+                onClick={clearAllTransactions}
+                disabled={!transactions.length || clearingTransactions}
+                className="mt-3 w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {clearingTransactions ? "Clearing..." : "Clear all information"}
+              </button>
+            </div>
+            <button
+              onClick={handleLogout}
+              className={`w-full flex items-center gap-3 rounded-2xl p-4 font-semibold text-red-600 ${cardBackground}`}
+            >
+              <LogOut size={20} /> Log out
+            </button>
+          </section>
+        )}
 
-        <button
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-          className="fixed bottom-28 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#193B2D] text-white px-6 py-4 rounded-full shadow-xl font-semibold hover:bg-[#24513D] transition"
-        >
-          <Plus size={26} />
-        </button>
+        {page === "home" && (
+          <button
+            onClick={openNew}
+            aria-label="Add transaction"
+            className="fixed bottom-28 left-1/2 -translate-x-1/2 bg-[#193B2D] text-white p-4 rounded-full shadow-xl hover:bg-[#24513D]"
+          >
+            <Plus size={26} />
+          </button>
+        )}
       </main>
 
-      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg bg-white border-t border-gray-100 flex justify-around py-4">
-        <button className="text-[#193B2D] p-2">
-          <Home size={23} />
-        </button>
-
-        <button className="text-gray-400 p-2">
-          <Receipt size={23} />
-        </button>
-
-        <button className="text-gray-400 p-2">
-          <PieChart size={23} />
-        </button>
-
-        <button className="text-gray-400 p-2">
-          <Settings size={23} />
-        </button>
+      <nav className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg ${cardBackground} border-t ${darkMode ? "border-[#40564C]" : "border-gray-100"} flex justify-around py-4`}>
+        {TABS.map(([id, label, Icon]) => (
+          <button
+            key={id}
+            onClick={() => setPage(id)}
+            aria-label={label}
+            className={`p-2 ${page === id ? "text-[#193B2D]" : "text-gray-400"}`}
+          >
+            <Icon size={23} />
+          </button>
+        ))}
       </nav>
 
-      {showForm && (
+      {form && (
         <div className="fixed inset-0 bg-black/40 flex items-end justify-center z-50">
           <form
-            onSubmit={editingTransaction ? updateTransaction : addTransaction}
-            className="bg-white w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl p-6 space-y-5"
+            onSubmit={saveTransaction}
+            className={`${cardBackground} w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl p-6 space-y-5`}
           >
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-bold">
-                {editingTransaction ? "Edit Transaction" : "New Transaction"}
+                {editingId ? "Edit Transaction" : "New Transaction"}
               </h2>
               <button
                 type="button"
-                onClick={() => {
-                  setEditingTransaction(null);
-                  resetForm();
-                }}
+                onClick={() => setForm(null)}
+                aria-label="Close"
               >
                 <X />
               </button>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setType("expense")}
-                className={`p-3 rounded-xl font-semibold ${
-                  type === "expense" ? "bg-[#193B2D] text-white" : "bg-gray-100"
-                }`}
-              >
-                Expense
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setType("income")}
-                className={`p-3 rounded-xl font-semibold ${
-                  type === "income" ? "bg-[#193B2D] text-white" : "bg-gray-100"
-                }`}
-              >
-                Income
-              </button>
+              {["expense", "income"].map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setField("type", type)}
+                  className={`p-3 rounded-xl font-semibold capitalize ${form.type === type ? "bg-[#193B2D] text-white" : "bg-gray-100"}`}
+                >
+                  {type}
+                </button>
+              ))}
             </div>
 
-            <div>
-              <label className="text-sm font-medium">Description</label>
+            <label className="block text-sm font-medium">
+              Description
               <input
                 required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+                value={form.name}
+                onChange={(e) => setField("name", e.target.value)}
                 placeholder="e.g. Lunch"
-                className="w-full border rounded-xl p-3 mt-1"
+                className="w-full border rounded-xl p-3 mt-1 text-base"
               />
-            </div>
-
-            <div>
-              <label className="text-sm font-medium">Transaction Date</label>
+            </label>
+            <label className="block text-sm font-medium">
+              Transaction Date
               <input
                 required
                 type="date"
-                value={transactionDate}
-                onChange={(e) => setTransactionDate(e.target.value)}
-                className="w-full border rounded-xl p-3 mt-1"
+                value={form.date}
+                onChange={(e) => setField("date", e.target.value)}
+                className="w-full border rounded-xl p-3 mt-1 text-base"
               />
-            </div>
-            <div>
-              <label className="text-sm font-medium">Amount (₱)</label>
+            </label>
+            <label className="block text-sm font-medium">
+              Amount (₱)
               <input
                 required
                 type="number"
+                inputMode="decimal"
                 min="0.01"
                 step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                value={form.amount}
+                onChange={(e) => setField("amount", e.target.value)}
                 placeholder="0.00"
-                className="w-full border rounded-xl p-3 mt-1"
+                className="w-full border rounded-xl p-3 mt-1 text-base"
               />
-            </div>
+            </label>
 
-            {type === "expense" && (
-              <div>
-                <label className="text-sm font-medium">Category</label>
+            {form.type === "expense" && (
+              <label className="block text-sm font-medium">
+                Category
                 <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full border rounded-xl p-3 mt-1 bg-white"
+                  value={form.category}
+                  onChange={(e) => setField("category", e.target.value)}
+                  className={`w-full border rounded-xl p-3 mt-1 text-base ${inputBackground}`}
                 >
-                  <option>Food</option>
-                  <option>Transportation</option>
-                  <option>Shopping</option>
-                  <option>Entertainment</option>
-                  <option>Bills</option>
-                  <option>Education</option>
-                  <option>Health</option>
-                  <option>Other</option>
+                  {categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
                 </select>
-              </div>
+              </label>
+            )}
+
+            {errorMessage && (
+              <p className="text-red-600 text-sm">{errorMessage}</p>
             )}
 
             <button
               type="submit"
-              className="w-full bg-[#193B2D] text-white rounded-xl p-4 font-semibold"
+              disabled={saving}
+              className="w-full bg-[#193B2D] text-white rounded-xl p-4 font-semibold disabled:opacity-50"
             >
-              {editingTransaction ? "Update Transaction" : "Save Transaction"}
+              {saving
+                ? "Saving..."
+                : editingId
+                  ? "Update Transaction"
+                  : "Save Transaction"}
             </button>
           </form>
         </div>
