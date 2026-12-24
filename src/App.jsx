@@ -189,7 +189,7 @@ function App() {
     useState("all");
   const [homeStartDate, setHomeStartDate] = useState("");
   const [homeEndDate, setHomeEndDate] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [categoryFilters, setCategoryFilters] = useState([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [categories, setCategories] = useState(loadCategories);
   const [categoryColors, setCategoryColors] = useState(loadCategoryColors);
@@ -277,7 +277,7 @@ function App() {
     setAnalyticsCategoryFilter("all");
     setHomeStartDate("");
     setHomeEndDate("");
-    setCategoryFilter("all");
+    setCategoryFilters([]);
     setFiltersOpen(false);
     if (!userId) return;
 
@@ -497,7 +497,7 @@ function App() {
       (filter === "all" || (filter === "income" ? t.amount > 0 : t.amount < 0)) &&
       (!homeStartDate || t.transaction_date >= homeStartDate) &&
       (!homeEndDate || t.transaction_date <= homeEndDate) &&
-      (categoryFilter === "all" || t.category === categoryFilter),
+      (categoryFilters.length === 0 || categoryFilters.includes(t.category)),
   );
   const filteredTotal = filtered.reduce(
     (total, transaction) => total + transaction.amount,
@@ -604,7 +604,7 @@ function App() {
       setTransactions([]);
       setSearchTerm("");
       setFilter("all");
-      setCategoryFilter("all");
+      setCategoryFilters([]);
       setHomeStartDate("");
       setHomeEndDate("");
       setCurrentPage(1);
@@ -664,7 +664,9 @@ function App() {
       delete next[name];
       return next;
     });
-    if (categoryFilter === name) setCategoryFilter("all");
+    setCategoryFilters((current) =>
+      current.filter((category) => category !== name),
+    );
     if (analyticsCategoryFilter === name) setAnalyticsCategoryFilter("all");
   }
 
@@ -686,7 +688,7 @@ function App() {
 
     setCategories([...DEFAULT_CATEGORIES]);
     setCategoryColors({ ...DEFAULT_CATEGORY_COLORS });
-    setCategoryFilter("all");
+    setCategoryFilters([]);
     setAnalyticsCategoryFilter("all");
     setNewCategoryName("");
     setCategorySettingsError("");
@@ -1020,7 +1022,7 @@ function App() {
                         setHomeEndDate(key);
                         setSearchTerm("");
                         setFilter("all");
-                        setCategoryFilter("all");
+                        setCategoryFilters([]);
                         setCurrentPage(1);
                         setFiltersOpen(false);
                         setPage("home");
@@ -1437,24 +1439,53 @@ function App() {
                     ))}
                   </div>
                 </div>
-                <label className="block text-xs text-gray-500">
-                  Category
-                  <select
-                    value={categoryFilter}
-                    onChange={(event) => {
-                      setCategoryFilter(event.target.value);
-                      setCurrentPage(1);
-                    }}
-                    className={`mt-1 w-full rounded-xl border p-3 text-sm outline-none ${inputBackground}`}
-                  >
-                    <option value="all">All categories</option>
-                    {categories.map((category) => (
-                      <option key={category} value={category}>
-                        {category}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <fieldset>
+                  <legend className="text-xs text-gray-500 mb-2">
+                    Categories
+                  </legend>
+                  <div className={`rounded-xl border p-3 ${inputBackground}`}>
+                    <button
+                      type="button"
+                      aria-pressed={categoryFilters.length === 0}
+                      onClick={() => {
+                        setCategoryFilters([]);
+                        setCurrentPage(1);
+                      }}
+                      className={`text-sm font-semibold ${
+                        categoryFilters.length === 0
+                          ? "text-[#4F8065]"
+                          : "text-gray-500"
+                      }`}
+                    >
+                      All categories
+                    </button>
+                    <div className="mt-2 max-h-40 space-y-2 overflow-y-auto border-t border-gray-200 pt-2">
+                      {categories.map((category) => (
+                        <label
+                          key={category}
+                          className="flex items-center gap-2 text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={categoryFilters.includes(category)}
+                            onChange={(event) => {
+                              setCategoryFilters((current) =>
+                                event.target.checked
+                                  ? [...current, category]
+                                  : current.filter(
+                                      (selected) => selected !== category,
+                                    ),
+                              );
+                              setCurrentPage(1);
+                            }}
+                            className="ml-1 h-4 w-4 shrink-0 accent-[#193B2D]"
+                          />
+                          {category}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </fieldset>
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <p className="text-xs text-gray-500">Date range</p>
@@ -1503,7 +1534,7 @@ function App() {
                 </div>
                 {(searchTerm ||
                   filter !== "all" ||
-                  categoryFilter !== "all" ||
+                  categoryFilters.length > 0 ||
                   homeStartDate ||
                   homeEndDate) && (
                   <button
@@ -1511,7 +1542,7 @@ function App() {
                     onClick={() => {
                       setSearchTerm("");
                       setFilter("all");
-                      setCategoryFilter("all");
+                      setCategoryFilters([]);
                       setHomeStartDate("");
                       setHomeEndDate("");
                       setCurrentPage(1);
