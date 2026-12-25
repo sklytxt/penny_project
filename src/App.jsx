@@ -1503,18 +1503,18 @@ function App() {
 
         {page === "all-transactions" && (
           <section className="space-y-4">
+            <div
+              className={`flex items-center justify-between rounded-2xl px-4 py-3 ${cardBackground}`}
+            >
+              <span className="text-sm text-gray-500">Available Balance</span>
+              <span className="font-bold">{peso(balance)}</span>
+            </div>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">All Transactions</h3>
               <p className="text-sm text-gray-500">
                 {allTransactionsFiltered.length}{" "}
                 {allTransactionsFiltered.length === 1 ? "entry" : "entries"}
               </p>
-            </div>
-            <div
-              className={`flex items-center justify-between rounded-2xl px-4 py-3 ${cardBackground}`}
-            >
-              <span className="text-sm text-gray-500">Available Balance</span>
-              <span className="font-bold">{peso(balance)}</span>
             </div>
             <input
               type="search"
