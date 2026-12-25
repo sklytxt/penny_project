@@ -1,5 +1,12 @@
 # React + Vite
 
+## Supabase schema update
+
+Before using transaction times, apply
+`supabase/migrations/20261225183000_add_transaction_time.sql` to your Supabase
+project (for example, in the SQL Editor). Existing transactions keep a blank
+time; use Edit to set a time for them.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:
