@@ -1,1 +1,104 @@
 @import "tailwindcss";
+
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #10251d;
+  color: #f3f4f6;
+}
+
+html.dark .bg-white {
+  background-color: #24352f;
+}
+
+html.dark .bg-gray-50 {
+  background-color: #1b2b25;
+}
+
+html.dark .bg-gray-100 {
+  background-color: #40564c;
+}
+
+html.dark .text-gray-400 {
+  color: #aab8af;
+}
+
+html.dark .text-gray-500 {
+  color: #afbbb4;
+}
+
+html.dark .text-gray-600 {
+  color: #cfd8d2;
+}
+
+html.dark .text-gray-700,
+html.dark .text-gray-800 {
+  color: #e5e7eb;
+}
+
+html.dark .text-green-800,
+html.dark .text-\[\#193B2D\] {
+  color: #cde8d5;
+}
+
+html.dark .text-red-700 {
+  color: #fca5a5;
+}
+
+html.dark .text-red-800 {
+  color: #fca5a5;
+}
+
+html.dark .border-gray-100,
+html.dark .border-gray-200,
+html.dark .border-gray-300 {
+  border-color: #40564c;
+}
+
+html.dark .border-red-200 {
+  border-color: #713f3f;
+}
+
+html.dark .bg-red-50 {
+  background-color: #3b2727;
+}
+
+html.dark input:not([type="color"]):not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  border-color: #40564c;
+  background-color: #24352f;
+  color: #f3f4f6;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #aab8af;
+}
+
+html.dark .recharts-text,
+html.dark .recharts-legend-item-text,
+html.dark .recharts-pie-label-text {
+  fill: #cfd8d2;
+  color: #cfd8d2;
+}
+
+html.dark .recharts-cartesian-grid line {
+  stroke: #40564c;
+}
+
+html.dark .recharts-default-tooltip {
+  border-color: #40564c !important;
+  background-color: #24352f !important;
+}
+
+html.dark .recharts-tooltip-label,
+html.dark .recharts-tooltip-item {
+  color: #f3f4f6 !important;
+}

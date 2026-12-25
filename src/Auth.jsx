@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { supabase } from './lib/supabaseClient'
 
-export default function Auth() {
+export default function Auth({ darkMode }) {
   const [isLogin, setIsLogin] = useState(true)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -43,10 +43,22 @@ export default function Auth() {
     }
   }
 
+  const inputTheme = darkMode
+    ? 'border-[#40564C] bg-[#1B2B25] text-gray-100'
+    : 'border-gray-200 bg-white text-[#193B2D]'
+  const pageTheme = darkMode
+    ? 'bg-[#10251D] text-gray-100'
+    : 'bg-[#f5f7f2] text-[#193B2D]'
+  const cardTheme = darkMode ? 'bg-[#24352F]' : 'bg-white'
+
   return (
-    <div className="min-h-screen bg-[#f5f7f2] flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-white rounded-2xl p-8 shadow-sm">
-        <h1 className="text-3xl font-bold text-green-800 mb-2">
+    <div className={`min-h-screen flex items-center justify-center p-6 ${pageTheme}`}>
+      <div className={`w-full max-w-md rounded-2xl p-8 shadow-sm ${cardTheme}`}>
+        <h1
+          className={`text-3xl font-bold mb-2 ${
+            darkMode ? 'text-green-300' : 'text-green-800'
+          }`}
+        >
           Penny
         </h1>
 
@@ -74,7 +86,7 @@ export default function Auth() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border rounded-lg p-3 outline-none focus:ring-2 focus:ring-green-600"
+              className={`w-full border rounded-lg p-3 outline-none focus:ring-2 focus:ring-green-600 ${inputTheme}`}
               placeholder="you@example.com"
             />
           </div>
@@ -89,7 +101,7 @@ export default function Auth() {
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border rounded-lg p-3 outline-none focus:ring-2 focus:ring-green-600"
+              className={`w-full border rounded-lg p-3 outline-none focus:ring-2 focus:ring-green-600 ${inputTheme}`}
               placeholder="Enter your password"
             />
           </div>
@@ -108,7 +120,7 @@ export default function Auth() {
         </form>
 
         {message && (
-          <p className="text-sm mt-4 text-gray-600">
+          <p className="text-sm mt-4 text-gray-600" role="status">
             {message}
           </p>
         )}
@@ -117,6 +129,7 @@ export default function Auth() {
           {isLogin ? "Don't have an account?" : 'Already have an account?'}
           {' '}
           <button
+            type="button"
             onClick={() => {
               setIsLogin(!isLogin)
               setMessage('')

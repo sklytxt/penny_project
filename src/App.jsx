@@ -180,6 +180,15 @@ const currentTime = () => {
 const dateKey = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+const loadDarkMode = () => {
+  try {
+    return localStorage.getItem("penny-theme") === "dark";
+  } catch (error) {
+    console.error("Failed to load the saved theme; using light mode.", error);
+    return false;
+  }
+};
+
 const peso = (n) =>
   `${n < 0 ? "-" : ""}₱${Math.abs(n).toLocaleString("en-PH", {
     minimumFractionDigits: 2,
@@ -242,9 +251,7 @@ function App() {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryColor, setNewCategoryColor] = useState("#4F8065");
   const [categorySettingsError, setCategorySettingsError] = useState("");
-  const [darkMode, setDarkMode] = useState(
-    () => localStorage.getItem("penny-theme") === "dark",
-  );
+  const [darkMode, setDarkMode] = useState(loadDarkMode);
 
   const [form, setForm] = useState(null); // null = form closed
   const [editingId, setEditingId] = useState(null);
@@ -265,8 +272,12 @@ function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("penny-theme", darkMode ? "dark" : "light");
     document.documentElement.classList.toggle("dark", darkMode);
+    try {
+      localStorage.setItem("penny-theme", darkMode ? "dark" : "light");
+    } catch (error) {
+      console.error("Failed to save the theme preference.", error);
+    }
   }, [darkMode]);
 
   useEffect(() => {
@@ -829,7 +840,7 @@ function App() {
   }
 
   if (checkingAuth) return <div className="p-8">Loading Penny...</div>;
-  if (!session) return <Auth />;
+  if (!session) return <Auth darkMode={darkMode} />;
 
   const transactionList = (items) => (
     <div className="space-y-3">
@@ -1096,11 +1107,17 @@ function App() {
                   const hasExpenses = Boolean(totals?.expenses);
                   const background =
                     hasIncome && hasExpenses
-                      ? "linear-gradient(135deg, #DCFCE7 0 50%, #FEE2E2 50% 100%)"
+                      ? darkMode
+                        ? "linear-gradient(135deg, #315A43 0 50%, #5D3333 50% 100%)"
+                        : "linear-gradient(135deg, #DCFCE7 0 50%, #FEE2E2 50% 100%)"
                       : hasIncome
-                        ? "#DCFCE7"
+                        ? darkMode
+                          ? "#315A43"
+                          : "#DCFCE7"
                         : hasExpenses
-                          ? "#FEE2E2"
+                          ? darkMode
+                            ? "#5D3333"
+                            : "#FEE2E2"
                           : darkMode
                             ? "#37443E"
                             : "#E5E7EB";
