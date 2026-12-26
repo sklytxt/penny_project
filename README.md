@@ -7,6 +7,12 @@ Before using transaction times, apply
 project (for example, in the SQL Editor). Existing transactions keep a blank
 time; use Edit to set a time for them.
 
+For wallets, apply
+`supabase/migrations/20261226190000_add_wallets.sql` after the transaction-time
+migration. Existing transactions are assigned to a new Main Money wallet.
+Starting balances are managed in Settings; add money already in a wallet there
+instead of recording it as income.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

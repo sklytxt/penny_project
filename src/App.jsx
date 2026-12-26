@@ -8,6 +8,7 @@ import {
   Plus,
   Home,
   CalendarDays,
+  ChevronDown,
   PieChart,
   Settings,
   X,
@@ -201,6 +202,21 @@ const fromRow = (row) => ({
   name: row.name,
   category: row.category,
   amount: row.type === "income" ? Number(row.amount) : -Number(row.amount),
+  wallet_id: row.wallet_id,
+  transaction_date: row.transaction_date,
+  transaction_time: row.transaction_time?.slice(0, 5) ?? "",
+});
+
+const fromTransferRow = (row) => ({
+  id: `transfer-${row.id}`,
+  transfer_id: row.id,
+  isTransfer: true,
+  name: row.name || "Transfer",
+  category: "Transfer",
+  amount: 0,
+  transferAmount: Number(row.amount),
+  from_wallet_id: row.from_wallet_id,
+  to_wallet_id: row.to_wallet_id,
   transaction_date: row.transaction_date,
   transaction_time: row.transaction_time?.slice(0, 5) ?? "",
 });
@@ -216,12 +232,24 @@ const emptyForm = () => ({
   amount: "",
   date: today(),
   time: currentTime(),
+  wallet_id: "",
+  from_wallet_id: "",
+  to_wallet_id: "",
+});
+const emptyWalletForm = () => ({
+  name: "",
+  icon: "Wallet",
+  color: "#4F8065",
+  starting_balance: "0",
 });
 
 function App() {
   const [session, setSession] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [transactions, setTransactions] = useState([]);
+  const [wallets, setWallets] = useState([]);
+  const [transfers, setTransfers] = useState([]);
+  const [selectedWalletId, setSelectedWalletId] = useState("all");
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -255,6 +283,11 @@ function App() {
 
   const [form, setForm] = useState(null); // null = form closed
   const [editingId, setEditingId] = useState(null);
+  const [editingTransferId, setEditingTransferId] = useState(null);
+  const [walletForm, setWalletForm] = useState(emptyWalletForm);
+  const [editingWalletId, setEditingWalletId] = useState(null);
+  const [walletSettingsError, setWalletSettingsError] = useState("");
+  const [savingWallet, setSavingWallet] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearingTransactions, setClearingTransactions] = useState(false);
 
@@ -321,6 +354,9 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     setTransactions([]);
+    setWallets([]);
+    setTransfers([]);
+    setSelectedWalletId("all");
     setErrorMessage("");
     setPage("home");
     setForm(null);
@@ -341,33 +377,146 @@ function App() {
     if (!userId) return;
 
     setLoading(true);
-    supabase
-      .from("transactions")
-      .select("*")
-      .order("transaction_date", { ascending: false })
-      .order("transaction_time", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false })
-      .then(({ data, error }) => {
-        if (cancelled) return;
-        if (error) setErrorMessage(error.message);
-        else setTransactions(data.map(fromRow));
+    const loadData = async () => {
+      const [walletResult, transactionResult, transferResult] =
+        await Promise.all([
+          supabase.from("wallets").select("*").order("created_at"),
+          supabase
+            .from("transactions")
+            .select("*")
+            .order("transaction_date", { ascending: false })
+            .order("transaction_time", { ascending: false, nullsFirst: false })
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("wallet_transfers")
+            .select("*")
+            .order("transaction_date", { ascending: false })
+            .order("transaction_time", { ascending: false, nullsFirst: false })
+            .order("created_at", { ascending: false }),
+        ]);
+      if (cancelled) return;
+      const loadError =
+        walletResult.error || transactionResult.error || transferResult.error;
+      if (loadError) {
+        setErrorMessage(
+          `Could not load wallets or transactions. Check that the wallet SQL has been run. ${loadError.message}`,
+        );
         setLoading(false);
-      });
+        return;
+      }
+
+      let loadedWallets = walletResult.data;
+      if (loadedWallets.length === 0) {
+        const { data, error } = await supabase
+          .from("wallets")
+          .insert({
+            user_id: userId,
+            name: "Main Money",
+            icon: "Wallet",
+            color: "#4F8065",
+            starting_balance: 0,
+          })
+          .select()
+          .single();
+        if (cancelled) return;
+        if (error) {
+          setErrorMessage(error.message);
+          setLoading(false);
+          return;
+        }
+        loadedWallets = [data];
+      }
+
+      setWallets(loadedWallets);
+      setTransactions(transactionResult.data.map(fromRow));
+      setTransfers(transferResult.data.map(fromTransferRow));
+      setLoading(false);
+    };
+    loadData();
 
     return () => {
       cancelled = true;
     };
   }, [userId]);
 
-  const income = transactions.reduce(
+  const walletBalance = (walletId) => {
+    const wallet = wallets.find((item) => item.id === walletId);
+    if (!wallet) return 0;
+    const transactionTotal = transactions.reduce(
+      (total, transaction) =>
+        transaction.wallet_id === walletId ? total + transaction.amount : total,
+      0,
+    );
+    const transferTotal = transfers.reduce(
+      (total, transfer) =>
+        total +
+        (transfer.to_wallet_id === walletId ? transfer.transferAmount : 0) -
+        (transfer.from_wallet_id === walletId ? transfer.transferAmount : 0),
+      0,
+    );
+    return (
+      Number(wallet.starting_balance) + transactionTotal + transferTotal
+    );
+  };
+  const previewWalletBalance = (walletId) => {
+    let balanceBeforeChange = walletBalance(walletId);
+    const editedTransaction = transactions.find(
+      (transaction) => transaction.id === editingId,
+    );
+    if (editedTransaction?.wallet_id === walletId) {
+      balanceBeforeChange -= editedTransaction.amount;
+    }
+    const editedTransfer = transfers.find(
+      (transfer) => transfer.transfer_id === editingTransferId,
+    );
+    if (editedTransfer?.from_wallet_id === walletId) {
+      balanceBeforeChange += editedTransfer.transferAmount;
+    }
+    if (editedTransfer?.to_wallet_id === walletId) {
+      balanceBeforeChange -= editedTransfer.transferAmount;
+    }
+
+    const amount = Number(form?.amount);
+    if (!form || !Number.isFinite(amount) || amount <= 0) {
+      return balanceBeforeChange;
+    }
+    if (form.type === "transfer") {
+      if (form.from_wallet_id === walletId) balanceBeforeChange -= amount;
+      if (form.to_wallet_id === walletId) balanceBeforeChange += amount;
+    } else if (form.wallet_id === walletId) {
+      balanceBeforeChange += form.type === "income" ? amount : -amount;
+    }
+    return balanceBeforeChange;
+  };
+  const selectedTransactions =
+    selectedWalletId === "all"
+      ? transactions
+      : transactions.filter(
+          (transaction) => transaction.wallet_id === selectedWalletId,
+        );
+  const selectedTransfers =
+    selectedWalletId === "all"
+      ? transfers
+      : transfers.filter(
+          (transfer) =>
+            transfer.from_wallet_id === selectedWalletId ||
+            transfer.to_wallet_id === selectedWalletId,
+        );
+  const visibleEntries = [...selectedTransactions, ...selectedTransfers].sort(
+    newestFirst,
+  );
+  const income = selectedTransactions.reduce(
     (s, t) => (t.amount > 0 ? s + t.amount : s),
     0,
   );
-  const expenses = transactions.reduce(
+  const expenses = selectedTransactions.reduce(
     (s, t) => (t.amount < 0 ? s - t.amount : s),
     0,
   );
-  const balance = income - expenses;
+  const balance =
+    selectedWalletId === "all"
+      ? wallets.reduce((total, wallet) => total + walletBalance(wallet.id), 0)
+      : walletBalance(selectedWalletId);
   const currentMonth = today().slice(0, 7);
   const previousMonth = new Date(
     new Date(`${currentMonth}-01T00:00:00`).getFullYear(),
@@ -376,7 +525,7 @@ function App() {
   )
     .toISOString()
     .slice(0, 7);
-  const monthlyTransactions = transactions.filter((t) =>
+  const monthlyTransactions = selectedTransactions.filter((t) =>
     t.transaction_date.startsWith(currentMonth),
   );
   const monthlyIncome = monthlyTransactions.reduce(
@@ -387,7 +536,7 @@ function App() {
     (total, t) => (t.amount < 0 ? total - t.amount : total),
     0,
   );
-  const previousMonthExpenses = transactions
+  const previousMonthExpenses = selectedTransactions
     .filter((t) => t.amount < 0 && t.transaction_date.startsWith(previousMonth))
     .reduce((total, t) => total - t.amount, 0);
   const expenseChange =
@@ -403,7 +552,7 @@ function App() {
   weekEnd.setDate(weekStart.getDate() + 6);
   const weekStartDate = weekStart.toLocaleDateString("en-CA");
   const weekEndDate = weekEnd.toLocaleDateString("en-CA");
-  const weekExpenses = transactions
+  const weekExpenses = selectedTransactions
     .filter(
       (t) =>
         t.amount < 0 &&
@@ -423,7 +572,7 @@ function App() {
     { month: "long", year: "numeric" },
   );
 
-  const analyticsTransactions = transactions.filter((transaction) => {
+  const analyticsTransactions = selectedTransactions.filter((transaction) => {
     if (
       analyticsMonth &&
       !transaction.transaction_date.startsWith(analyticsMonth)
@@ -533,7 +682,7 @@ function App() {
     const day = index - calendarOffset + 1;
     return day > 0 && day <= calendarDaysInMonth ? day : null;
   });
-  const calendarTransactionsByDate = transactions.reduce(
+  const calendarTransactionsByDate = selectedTransactions.reduce(
     (byDate, transaction) => {
       const key = transaction.transaction_date;
       if (!byDate[key]) byDate[key] = { income: 0, expenses: 0 };
@@ -545,20 +694,20 @@ function App() {
   );
 
   const dailyDate = homeStartDate || today();
-  const dailyTransactions = transactions.filter(
+  const dailyTransactions = visibleEntries.filter(
     (transaction) => transaction.transaction_date === dailyDate,
   );
   const dailyTotal = dailyTransactions.reduce(
     (total, transaction) => total + transaction.amount,
     0,
   );
-  const allTransactionsFiltered = transactions.filter(
+  const allTransactionsFiltered = visibleEntries.filter(
     (transaction) =>
       transaction.name.toLowerCase().includes(searchTerm.toLowerCase()) &&
       (filter === "all" ||
         (filter === "income"
-          ? transaction.amount > 0
-          : transaction.amount < 0)) &&
+          ? !transaction.isTransfer && transaction.amount > 0
+          : !transaction.isTransfer && transaction.amount < 0)) &&
       (!allTransactionsStartDate ||
         transaction.transaction_date >= allTransactionsStartDate) &&
       (!allTransactionsEndDate ||
@@ -608,13 +757,42 @@ function App() {
 
   function openNew() {
     setEditingId(null);
+    setEditingTransferId(null);
     setErrorMessage("");
-    setForm(emptyForm());
+    const defaultWalletId =
+      selectedWalletId !== "all" &&
+      wallets.some((wallet) => wallet.id === selectedWalletId)
+        ? selectedWalletId
+        : wallets[0]?.id ?? "";
+    setForm({
+      ...emptyForm(),
+      wallet_id: defaultWalletId,
+      from_wallet_id: defaultWalletId,
+      to_wallet_id:
+        wallets.find((wallet) => wallet.id !== defaultWalletId)?.id ?? "",
+    });
   }
 
   function startEditing(t) {
-    setEditingId(t.id);
     setErrorMessage("");
+    if (t.isTransfer) {
+      setEditingId(null);
+      setEditingTransferId(t.transfer_id);
+      setForm({
+        ...emptyForm(),
+        type: "transfer",
+        name: t.name,
+        amount: String(t.transferAmount),
+        date: t.transaction_date,
+        time: t.transaction_time,
+        from_wallet_id: t.from_wallet_id,
+        to_wallet_id: t.to_wallet_id,
+      });
+      return;
+    }
+
+    setEditingTransferId(null);
+    setEditingId(t.id);
     setForm({
       type: t.amount > 0 ? "income" : "expense",
       name: t.name,
@@ -623,6 +801,10 @@ function App() {
       amount: String(Math.abs(t.amount)),
       date: t.transaction_date,
       time: t.transaction_time,
+      wallet_id: t.wallet_id,
+      from_wallet_id: t.wallet_id,
+      to_wallet_id:
+        wallets.find((wallet) => wallet.id !== t.wallet_id)?.id ?? "",
     });
   }
 
@@ -630,19 +812,67 @@ function App() {
     e.preventDefault();
     const value = Number(form.amount);
     if (saving) return;
-    if (!form.name.trim() || !Number.isFinite(value) || value <= 0) {
+    if (!Number.isFinite(value) || value <= 0) {
       setErrorMessage("Enter a description and an amount above 0.");
+      return;
+    }
+    if (form.type === "transfer") {
+      if (
+        !form.from_wallet_id ||
+        !form.to_wallet_id ||
+        form.from_wallet_id === form.to_wallet_id
+      ) {
+        setErrorMessage("Choose two different wallets for the transfer.");
+        return;
+      }
+    } else if (
+      !form.name.trim() ||
+      !wallets.some((wallet) => wallet.id === form.wallet_id)
+    ) {
+      setErrorMessage("Enter a description and choose a wallet.");
       return;
     }
 
     setSaving(true);
     setErrorMessage("");
 
+    if (form.type === "transfer") {
+      const row = {
+        name: form.name.trim() || "Transfer",
+        from_wallet_id: form.from_wallet_id,
+        to_wallet_id: form.to_wallet_id,
+        amount: value,
+        transaction_date: form.date,
+        transaction_time: form.time || null,
+      };
+      const table = supabase.from("wallet_transfers");
+      const query = editingTransferId
+        ? table.update(row).eq("id", editingTransferId)
+        : table.insert({ ...row, user_id: userId });
+      const { data, error } = await query.select().single();
+
+      setSaving(false);
+      if (error) {
+        setErrorMessage(error.message);
+        return;
+      }
+
+      const saved = fromTransferRow(data);
+      setTransfers((previous) =>
+        [saved, ...previous.filter((transfer) => transfer.id !== saved.id)].sort(
+          newestFirst,
+        ),
+      );
+      setForm(null);
+      return;
+    }
+
     const row = {
       name: form.name.trim(),
       category: form.type === "income" ? "Income" : form.category,
       type: form.type,
       amount: value,
+      wallet_id: form.wallet_id,
       transaction_date: form.date,
       transaction_time: form.time || null,
     };
@@ -669,17 +899,25 @@ function App() {
     if (!window.confirm(`Delete "${t.name}"?`)) return;
     setErrorMessage("");
     const { error } = await supabase
-      .from("transactions")
+      .from(t.isTransfer ? "wallet_transfers" : "transactions")
       .delete()
-      .eq("id", t.id);
+      .eq("id", t.isTransfer ? t.transfer_id : t.id);
     if (error) setErrorMessage(error.message);
-    else setTransactions((prev) => prev.filter((x) => x.id !== t.id));
+    else if (t.isTransfer) {
+      setTransfers((previous) =>
+        previous.filter((transfer) => transfer.id !== t.id),
+      );
+    } else {
+      setTransactions((previous) =>
+        previous.filter((transaction) => transaction.id !== t.id),
+      );
+    }
   }
 
   async function clearAllTransactions() {
     if (
       !window.confirm(
-        "Permanently delete all your transactions? This cannot be undone. Your account will remain active.",
+        "Permanently delete all your transactions and transfers? This cannot be undone. Your wallets and starting balances will remain.",
       )
     ) {
       return;
@@ -688,16 +926,18 @@ function App() {
     setClearingTransactions(true);
     setErrorMessage("");
     try {
-      const { error } = await supabase
-        .from("transactions")
-        .delete()
-        .eq("user_id", userId);
+      const [transactionResult, transferResult] = await Promise.all([
+        supabase.from("transactions").delete().eq("user_id", userId),
+        supabase.from("wallet_transfers").delete().eq("user_id", userId),
+      ]);
+      const error = transactionResult.error || transferResult.error;
       if (error) {
         setErrorMessage(error.message);
         return;
       }
 
       setTransactions([]);
+      setTransfers([]);
       setSearchTerm("");
       setFilter("all");
       setAllTransactionsStartDate("");
@@ -717,6 +957,112 @@ function App() {
     } finally {
       setClearingTransactions(false);
     }
+  }
+
+  function editWallet(wallet) {
+    setEditingWalletId(wallet.id);
+    setWalletForm({
+      name: wallet.name,
+      icon: wallet.icon,
+      color: wallet.color,
+      starting_balance: String(wallet.starting_balance),
+    });
+    setWalletSettingsError("");
+  }
+
+  function resetWalletForm() {
+    setEditingWalletId(null);
+    setWalletForm(emptyWalletForm());
+    setWalletSettingsError("");
+  }
+
+  async function saveWallet(event) {
+    event.preventDefault();
+    const name = walletForm.name.trim();
+    const startingBalance = Number(walletForm.starting_balance);
+    if (!name || name.length > 40) {
+      setWalletSettingsError("Enter a wallet name up to 40 characters.");
+      return;
+    }
+    if (
+      !Number.isFinite(startingBalance) ||
+      startingBalance < 0 ||
+      !/^\d+(\.\d{1,2})?$/.test(walletForm.starting_balance)
+    ) {
+      setWalletSettingsError("Enter a starting balance with up to 2 decimals.");
+      return;
+    }
+    if (
+      wallets.some(
+        (wallet) =>
+          wallet.id !== editingWalletId &&
+          wallet.name.toLowerCase() === name.toLowerCase(),
+      )
+    ) {
+      setWalletSettingsError("A wallet with that name already exists.");
+      return;
+    }
+
+    setSavingWallet(true);
+    setWalletSettingsError("");
+    const row = {
+      name,
+      icon: walletForm.icon,
+      color: walletForm.color,
+      starting_balance: startingBalance,
+    };
+    const table = supabase.from("wallets");
+    const query = editingWalletId
+      ? table.update(row).eq("id", editingWalletId)
+      : table.insert({ ...row, user_id: userId });
+    const { data, error } = await query.select().single();
+    setSavingWallet(false);
+    if (error) {
+      setWalletSettingsError(error.message);
+      return;
+    }
+
+    setWallets((previous) =>
+      [data, ...previous.filter((wallet) => wallet.id !== data.id)].sort(
+        (a, b) => a.created_at.localeCompare(b.created_at),
+      ),
+    );
+    resetWalletForm();
+  }
+
+  async function deleteWallet(wallet) {
+    if (wallets.length <= 1) {
+      setWalletSettingsError("Keep at least one wallet.");
+      return;
+    }
+    if (
+      transactions.some((transaction) => transaction.wallet_id === wallet.id) ||
+      transfers.some(
+        (transfer) =>
+          transfer.from_wallet_id === wallet.id ||
+          transfer.to_wallet_id === wallet.id,
+      )
+    ) {
+      setWalletSettingsError(
+        `Move or delete the transactions and transfers in "${wallet.name}" before deleting it.`,
+      );
+      return;
+    }
+    if (!window.confirm(`Delete the empty wallet "${wallet.name}"?`)) return;
+
+    setWalletSettingsError("");
+    const { error } = await supabase
+      .from("wallets")
+      .delete()
+      .eq("id", wallet.id);
+    if (error) {
+      setWalletSettingsError(error.message);
+      return;
+    }
+    setWallets((previous) =>
+      previous.filter((item) => item.id !== wallet.id),
+    );
+    if (selectedWalletId === wallet.id) setSelectedWalletId("all");
   }
 
   function addCategory() {
@@ -813,7 +1159,15 @@ function App() {
         .replace(/^[=+\-@]/, "'$&")
         .replace(/"/g, '""')}"`;
     const rows = [
-      ["Date", "Time", "Description", "Category", "Type", "Amount"],
+      [
+        "Date",
+        "Time",
+        "Description",
+        "Category",
+        "Type",
+        "Amount",
+        "Wallet",
+      ],
       ...transactions.map((t) => [
         t.transaction_date,
         t.transaction_time,
@@ -821,6 +1175,16 @@ function App() {
         t.category,
         t.amount > 0 ? "income" : "expense",
         Math.abs(t.amount),
+        walletName(t.wallet_id),
+      ]),
+      ...transfers.map((transfer) => [
+        transfer.transaction_date,
+        transfer.transaction_time,
+        transfer.name,
+        "Transfer",
+        "transfer",
+        transfer.transferAmount,
+        `${walletName(transfer.from_wallet_id)} -> ${walletName(transfer.to_wallet_id)}`,
       ]),
     ];
     const csv = rows.map((r) => r.map(cell).join(",")).join("\n");
@@ -842,6 +1206,15 @@ function App() {
   if (checkingAuth) return <div className="p-8">Loading Penny...</div>;
   if (!session) return <Auth darkMode={darkMode} />;
 
+  const walletName = (walletId) =>
+    wallets.find((wallet) => wallet.id === walletId)?.name ?? "Unknown wallet";
+  const walletIcon = (walletId) => {
+    const iconName = wallets.find((wallet) => wallet.id === walletId)?.icon;
+    return (
+      CATEGORY_SYMBOL_OPTIONS.find((option) => option.value === iconName)?.Icon ??
+      Wallet
+    );
+  };
   const transactionList = (items) => (
     <div className="space-y-3">
       {loading ? (
@@ -850,13 +1223,15 @@ function App() {
         </p>
       ) : items.length === 0 ? (
         <p className="text-gray-500 text-center py-6">
-          {transactions.length
+          {transactions.length || transfers.length
             ? "No matching transactions."
             : "No transactions yet. Add your first one!"}
         </p>
       ) : (
         items.map((t, i) => {
-          const CategoryIcon = categorySymbol(t.category);
+          const CategoryIcon = t.isTransfer
+            ? Wallet
+            : categorySymbol(t.category);
 
           return (
             <div
@@ -885,8 +1260,13 @@ function App() {
                 <div className="min-w-0">
                   <p className="font-bold truncate">{t.name}</p>
                   <p className="text-sm text-gray-500">
-                    {t.amount > 0 ? (
-                      "Income"
+                    {t.isTransfer ? (
+                      <>
+                        Transfer · {walletName(t.from_wallet_id)} →{" "}
+                        {walletName(t.to_wallet_id)}
+                      </>
+                    ) : t.amount > 0 ? (
+                      <>Income · to {walletName(t.wallet_id)}</>
                     ) : (
                       <>
                         Expense{" - "}
@@ -898,6 +1278,8 @@ function App() {
                         >
                           {t.category}
                         </span>
+                        {" · from "}
+                        {walletName(t.wallet_id)}
                       </>
                     )}
                   </p>
@@ -909,10 +1291,11 @@ function App() {
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <p
-                  className={`font-bold ${t.amount > 0 ? "text-green-600" : darkMode ? "text-gray-100" : "text-gray-800"}`}
+                  className={`font-bold ${t.isTransfer ? "text-blue-600" : t.amount > 0 ? "text-green-600" : darkMode ? "text-gray-100" : "text-gray-800"}`}
                 >
-                  {t.amount > 0 && "+"}
-                  {peso(t.amount)}
+                  {t.isTransfer
+                    ? peso(t.transferAmount)
+                    : `${t.amount > 0 ? "+" : ""}${peso(t.amount)}`}
                 </p>
                 <button
                   onClick={() => startEditing(t)}
@@ -993,10 +1376,65 @@ function App() {
         {page === "home" && (
           <>
             <section className="bg-[#193B2D] text-white rounded-3xl p-6 shadow-lg">
-              <p className="text-sm text-gray-300">Available Balance</p>
+              <div className="flex items-center justify-between gap-3">
+                <label className="min-w-0 flex-1 text-sm text-gray-300">
+                  Wallet
+                  <select
+                    value={selectedWalletId}
+                    onChange={(event) => {
+                      setSelectedWalletId(event.target.value);
+                      setCurrentPage(1);
+                      setAllTransactionsPage(1);
+                    }}
+                    aria-label="Select wallet"
+                    className="mt-1 block w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-base font-semibold text-white outline-none focus:border-white"
+                    style={{ colorScheme: "light" }}
+                  >
+                    <option
+                      value="all"
+                      style={{ backgroundColor: "#fff", color: "#193B2D" }}
+                    >
+                      All wallets
+                    </option>
+                    {wallets.map((wallet) => (
+                      <option
+                        key={wallet.id}
+                        value={wallet.id}
+                        style={{ backgroundColor: "#fff", color: "#193B2D" }}
+                      >
+                        {wallet.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <p className="mt-4 text-sm text-gray-300">Available Balance</p>
               <h2 className="text-4xl font-bold mt-2 break-words">
                 {peso(balance)}
               </h2>
+              {selectedWalletId === "all" && (
+                <details className="mt-4 border-t border-white/20 pt-3">
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-gray-200 [&::-webkit-details-marker]:hidden">
+                    <span>Wallet balances</span>
+                    <ChevronDown size={17} aria-hidden="true" />
+                  </summary>
+                  <div className="mt-3 space-y-2">
+                    {wallets.map((wallet) => (
+                      <div
+                        key={wallet.id}
+                        className="flex items-center justify-between gap-3 text-sm"
+                      >
+                        <span className="truncate text-gray-300">
+                          {wallet.name}
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {peso(walletBalance(wallet.id))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               <div className="grid grid-cols-2 gap-4 mt-8">
                 <div>
                   <div className="flex items-center gap-2 text-green-300 text-sm">
@@ -1609,7 +2047,7 @@ function App() {
                       All categories
                     </button>
                     <div className="mt-2 max-h-40 space-y-2 overflow-y-auto border-t border-gray-200 pt-2">
-                      {["Income", ...categories].map((category) => (
+                      {["Income", "Transfer", ...categories].map((category) => (
                         <label
                           key={category}
                           className="flex items-center gap-2 text-sm"
@@ -1841,158 +2279,330 @@ function App() {
               <p className="text-sm text-gray-500">Signed in as</p>
               <p className="font-semibold break-all">{session.user.email}</p>
             </div>
-            <div className={`${cardBackground} rounded-2xl p-4 space-y-4`}>
-              <div>
-                <h4 className="font-semibold">Transaction Categories</h4>
-                <p className="mt-1 text-sm text-gray-500">
-                  Add categories, choose their colors and symbols, or remove
-                  categories from future selections. Existing transactions are
-                  kept.
-                </p>
-              </div>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  addCategory();
-                }}
-                className="space-y-2"
-              >
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(event) => {
-                    setNewCategoryName(event.target.value);
-                    setCategorySettingsError("");
-                  }}
-                  maxLength={32}
-                  placeholder="New category name"
-                  aria-label="New category name"
-                  className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-[#193B2D] ${inputBackground}`}
+            <details className={`group rounded-2xl ${cardBackground}`}>
+              <summary className="flex cursor-pointer list-none items-center justify-between p-4 font-semibold [&::-webkit-details-marker]:hidden">
+                <span>Manage wallets</span>
+                <ChevronDown
+                  size={18}
+                  aria-hidden="true"
+                  className="text-gray-500 transition-transform group-open:rotate-180"
                 />
-                <div className="flex items-center gap-3">
-                  <label className="flex flex-1 items-center gap-2 text-sm text-gray-500">
+              </summary>
+              <div className="space-y-4 px-4 pb-4">
+                <div>
+                  <p className="mt-1 text-sm text-gray-500">
+                    Track cash, bank accounts, and e-wallets separately.
+                    Starting balances are not counted as income.
+                  </p>
+                </div>
+                <form onSubmit={saveWallet} className="space-y-3">
+                  <input
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={walletForm.name}
+                    onChange={(event) => {
+                      setWalletForm((current) => ({
+                        ...current,
+                        name: event.target.value,
+                      }));
+                      setWalletSettingsError("");
+                    }}
+                    placeholder="Wallet name (e.g. Coin Purse)"
+                    aria-label="Wallet name"
+                    className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-sm text-gray-500">
+                      Icon
+                      <select
+                        value={walletForm.icon}
+                        onChange={(event) =>
+                          setWalletForm((current) => ({
+                            ...current,
+                            icon: event.target.value,
+                          }))
+                        }
+                        className={`mt-1 w-full rounded-xl border p-3 ${inputBackground}`}
+                      >
+                        {CATEGORY_SYMBOL_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-sm text-gray-500">
+                      Starting balance (₱)
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={walletForm.starting_balance}
+                        onChange={(event) =>
+                          setWalletForm((current) => ({
+                            ...current,
+                            starting_balance: event.target.value,
+                          }))
+                        }
+                        className={`mt-1 w-full rounded-xl border p-3 ${inputBackground}`}
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-3 text-sm text-gray-500">
                     Color
                     <input
                       type="color"
-                      value={newCategoryColor}
+                      value={walletForm.color}
                       onChange={(event) =>
-                        setNewCategoryColor(event.target.value)
+                        setWalletForm((current) => ({
+                          ...current,
+                          color: event.target.value,
+                        }))
                       }
-                      aria-label="New category color"
+                      aria-label="Wallet color"
                       className="h-10 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
                     />
                   </label>
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-[#193B2D] px-4 py-2.5 text-sm font-semibold text-white"
-                  >
-                    Add category
-                  </button>
-                </div>
-                {categorySettingsError && (
-                  <p className="text-sm text-red-600" role="alert">
-                    {categorySettingsError}
-                  </p>
-                )}
-              </form>
-              <div className="space-y-2">
-                {["Income", ...categories].map((category) => {
-                  const CategoryIcon = categorySymbol(category);
-                  return (
-                    <div
-                      key={category}
-                      className={`flex items-center gap-3 rounded-xl p-3 ${
-                        darkMode ? "bg-[#1B2B25]" : "bg-gray-50"
-                      }`}
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingWallet}
+                      className="flex-1 rounded-xl bg-[#193B2D] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
                     >
-                      <details className="relative shrink-0">
-                        <summary
-                          aria-label={`Choose symbol for ${category}`}
-                          title={`Symbol for ${category}`}
-                          className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#193B2D] [&::-webkit-details-marker]:hidden"
+                      {savingWallet
+                        ? "Saving..."
+                        : editingWalletId
+                          ? "Save wallet"
+                          : "Add wallet"}
+                    </button>
+                    {editingWalletId && (
+                      <button
+                        type="button"
+                        onClick={resetWalletForm}
+                        className="rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                  {walletSettingsError && (
+                    <p className="text-sm text-red-600" role="alert">
+                      {walletSettingsError}
+                    </p>
+                  )}
+                </form>
+                <div className="space-y-2">
+                  {wallets.map((wallet) => {
+                    const Icon = walletIcon(wallet.id);
+                    return (
+                      <div
+                        key={wallet.id}
+                        className={`flex items-center gap-3 rounded-xl p-3 ${
+                          darkMode ? "bg-[#1B2B25]" : "bg-gray-50"
+                        }`}
+                      >
+                        <span
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
                           style={{
-                            backgroundColor: categoryColor(category).background,
-                            color: categoryColor(category).text,
+                            backgroundColor: `${wallet.color}22`,
+                            color: wallet.color,
                           }}
                         >
-                          <CategoryIcon size={18} aria-hidden="true" />
-                        </summary>
-                        <div
-                          className={`absolute left-0 top-full z-30 mt-1 grid max-h-52 w-56 grid-cols-5 gap-1 overflow-y-auto rounded-xl border p-2 shadow-lg ${
-                            darkMode
-                              ? "border-[#40564C] bg-[#24352F]"
-                              : "border-gray-200 bg-white"
-                          }`}
-                        >
-                          {CATEGORY_SYMBOL_OPTIONS.map((option) => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              aria-label={`${option.label} symbol for ${category}`}
-                              aria-pressed={
-                                categorySymbols[category] === option.value
-                              }
-                              title={option.label}
-                              onClick={() => {
-                                setCategorySymbols((current) => ({
-                                  ...current,
-                                  [category]: option.value,
-                                }));
-                                setCategorySettingsError("");
-                              }}
-                              className={`flex h-9 items-center justify-center rounded-lg ${
-                                categorySymbols[category] === option.value
-                                  ? "bg-[#193B2D] text-white"
-                                  : darkMode
-                                    ? "text-gray-200 hover:bg-[#40564C]"
-                                    : "text-[#193B2D] hover:bg-gray-100"
-                              }`}
-                            >
-                              <option.Icon size={18} aria-hidden="true" />
-                            </button>
-                          ))}
-                        </div>
-                      </details>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {category}
-                      </span>
-                      <input
-                        type="color"
-                        value={categoryColor(category).text}
-                        onChange={(event) =>
-                          updateCategoryColor(category, event.target.value)
-                        }
-                        aria-label={`Color for ${category}`}
-                        className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
-                      />
-                      {category !== "Income" && (
+                          <Icon size={18} aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">
+                            {wallet.name}
+                          </span>
+                          <span className="block text-xs text-gray-500">
+                            {peso(walletBalance(wallet.id))}
+                          </span>
+                        </span>
                         <button
                           type="button"
-                          onClick={() => removeCategory(category)}
-                          disabled={categories.length <= 1}
-                          aria-label={`Remove ${category} category`}
-                          title={`Remove ${category}`}
-                          className="rounded-lg p-2 text-red-500 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          onClick={() => editWallet(wallet)}
+                          aria-label={`Edit ${wallet.name}`}
+                          className="rounded-lg p-2 text-blue-500 hover:bg-blue-100"
+                        >
+                          <Pencil size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteWallet(wallet)}
+                          aria-label={`Delete ${wallet.name}`}
+                          className="rounded-lg p-2 text-red-500 hover:bg-red-100"
                         >
                           <Trash2 size={17} />
                         </button>
-                      )}
-                    </div>
-                  );
-                })}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={resetCategorySettings}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold"
-              >
-                <RotateCcw size={16} />
-                Reset categories, colors, and symbols
-              </button>
-            </div>
+            </details>
+            <details className={`group rounded-2xl ${cardBackground}`}>
+              <summary className="flex cursor-pointer list-none items-center justify-between p-4 font-semibold [&::-webkit-details-marker]:hidden">
+                <span>Transaction Categories</span>
+                <ChevronDown
+                  size={18}
+                  aria-hidden="true"
+                  className="text-gray-500 transition-transform group-open:rotate-180"
+                />
+              </summary>
+              <div className="space-y-4 px-4 pb-4">
+                <div>
+                  <p className="mt-1 text-sm text-gray-500">
+                    Add categories, choose their colors and symbols, or remove
+                    categories from future selections. Existing transactions are
+                    kept.
+                  </p>
+                </div>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    addCategory();
+                  }}
+                  className="space-y-2"
+                >
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(event) => {
+                      setNewCategoryName(event.target.value);
+                      setCategorySettingsError("");
+                    }}
+                    maxLength={32}
+                    placeholder="New category name"
+                    aria-label="New category name"
+                    className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  />
+                  <div className="flex items-center gap-3">
+                    <label className="flex flex-1 items-center gap-2 text-sm text-gray-500">
+                      Color
+                      <input
+                        type="color"
+                        value={newCategoryColor}
+                        onChange={(event) =>
+                          setNewCategoryColor(event.target.value)
+                        }
+                        aria-label="New category color"
+                        className="h-10 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-[#193B2D] px-4 py-2.5 text-sm font-semibold text-white"
+                    >
+                      Add category
+                    </button>
+                  </div>
+                  {categorySettingsError && (
+                    <p className="text-sm text-red-600" role="alert">
+                      {categorySettingsError}
+                    </p>
+                  )}
+                </form>
+                <div className="space-y-2">
+                  {["Income", ...categories].map((category) => {
+                    const CategoryIcon = categorySymbol(category);
+                    return (
+                      <div
+                        key={category}
+                        className={`flex items-center gap-3 rounded-xl p-3 ${
+                          darkMode ? "bg-[#1B2B25]" : "bg-gray-50"
+                        }`}
+                      >
+                        <details className="relative shrink-0">
+                          <summary
+                            aria-label={`Choose symbol for ${category}`}
+                            title={`Symbol for ${category}`}
+                            className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#193B2D] [&::-webkit-details-marker]:hidden"
+                            style={{
+                              backgroundColor:
+                                categoryColor(category).background,
+                              color: categoryColor(category).text,
+                            }}
+                          >
+                            <CategoryIcon size={18} aria-hidden="true" />
+                          </summary>
+                          <div
+                            className={`absolute left-0 top-full z-30 mt-1 grid max-h-52 w-56 grid-cols-5 gap-1 overflow-y-auto rounded-xl border p-2 shadow-lg ${
+                              darkMode
+                                ? "border-[#40564C] bg-[#24352F]"
+                                : "border-gray-200 bg-white"
+                            }`}
+                          >
+                            {CATEGORY_SYMBOL_OPTIONS.map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                aria-label={`${option.label} symbol for ${category}`}
+                                aria-pressed={
+                                  categorySymbols[category] === option.value
+                                }
+                                title={option.label}
+                                onClick={() => {
+                                  setCategorySymbols((current) => ({
+                                    ...current,
+                                    [category]: option.value,
+                                  }));
+                                  setCategorySettingsError("");
+                                }}
+                                className={`flex h-9 items-center justify-center rounded-lg ${
+                                  categorySymbols[category] === option.value
+                                    ? "bg-[#193B2D] text-white"
+                                    : darkMode
+                                      ? "text-gray-200 hover:bg-[#40564C]"
+                                      : "text-[#193B2D] hover:bg-gray-100"
+                                }`}
+                              >
+                                <option.Icon size={18} aria-hidden="true" />
+                              </button>
+                            ))}
+                          </div>
+                        </details>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {category}
+                        </span>
+                        <input
+                          type="color"
+                          value={categoryColor(category).text}
+                          onChange={(event) =>
+                            updateCategoryColor(category, event.target.value)
+                          }
+                          aria-label={`Color for ${category}`}
+                          className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        {category !== "Income" && (
+                          <button
+                            type="button"
+                            onClick={() => removeCategory(category)}
+                            disabled={categories.length <= 1}
+                            aria-label={`Remove ${category} category`}
+                            title={`Remove ${category}`}
+                            className="rounded-lg p-2 text-red-500 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Trash2 size={17} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={resetCategorySettings}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold"
+                >
+                  <RotateCcw size={16} />
+                  Reset categories, colors, and symbols
+                </button>
+              </div>
+            </details>
             <button
               onClick={exportCSV}
-              disabled={!transactions.length}
+              disabled={!transactions.length && !transfers.length}
               className={`w-full flex items-center gap-3 rounded-2xl p-4 font-semibold disabled:opacity-40 ${cardBackground}`}
             >
               <Download size={20} /> Export transactions (CSV)
@@ -2002,13 +2612,16 @@ function App() {
                 Clear all information
               </p>
               <p className="mt-1 text-sm text-red-600">
-                Permanently deletes your transactions. Your account will remain
-                active.
+                Permanently deletes all your transactions and transfers. Your
+                wallets and starting balances will remain.
               </p>
               <button
                 type="button"
                 onClick={clearAllTransactions}
-                disabled={!transactions.length || clearingTransactions}
+                disabled={
+                  (!transactions.length && !transfers.length) ||
+                  clearingTransactions
+                }
                 className="mt-3 w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {clearingTransactions ? "Clearing..." : "Clear all information"}
@@ -2057,7 +2670,11 @@ function App() {
           >
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-bold">
-                {editingId ? "Edit Transaction" : "New Transaction"}
+                {editingId || editingTransferId
+                  ? `Edit ${editingTransferId ? "Transfer" : "Transaction"}`
+                  : form.type === "transfer"
+                    ? "New Transfer"
+                    : "New Transaction"}
               </h2>
               <button
                 type="button"
@@ -2068,13 +2685,26 @@ function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              {["expense", "income"].map((type) => (
+            <div
+              className={`grid gap-3 ${
+                editingId || editingTransferId ? "grid-cols-2" : "grid-cols-3"
+              }`}
+            >
+              {(editingTransferId
+                ? ["transfer"]
+                : editingId
+                  ? ["expense", "income"]
+                  : [
+                      "expense",
+                      "income",
+                      ...(wallets.length > 1 ? ["transfer"] : []),
+                    ]
+              ).map((type) => (
                 <button
                   key={type}
                   type="button"
                   onClick={() => setField("type", type)}
-                  className={`p-3 rounded-xl font-semibold capitalize ${form.type === type ? "bg-[#193B2D] text-white" : "bg-gray-100"}`}
+                  className={`p-3 rounded-xl font-semibold capitalize ${form.type === type ? "bg-[#193B2D] text-white" : darkMode ? "bg-[#40564C] text-gray-200" : "bg-gray-100"}`}
                 >
                   {type}
                 </button>
@@ -2084,10 +2714,16 @@ function App() {
             <label className="block text-sm font-medium">
               Description
               <input
-                required
+                required={form.type !== "transfer"}
                 value={form.name}
                 onChange={(e) => setField("name", e.target.value)}
-                placeholder="e.g. Lunch"
+                placeholder={
+                  form.type === "transfer"
+                    ? "Optional note"
+                    : form.type === "income"
+                      ? "e.g. Salary"
+                      : "e.g. Lunch"
+                }
                 className="w-full border rounded-xl p-3 mt-1 text-base"
               />
             </label>
@@ -2125,6 +2761,84 @@ function App() {
               />
             </label>
 
+            {form.type === "transfer" ? (
+              <div className="space-y-3">
+                <label className="block text-sm font-medium">
+                  From wallet
+                  <select
+                    required
+                    value={form.from_wallet_id}
+                    onChange={(event) =>
+                      setField("from_wallet_id", event.target.value)
+                    }
+                    className={`w-full border rounded-xl p-3 mt-1 text-base ${inputBackground}`}
+                  >
+                    {wallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {wallet.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium">
+                  To wallet
+                  <select
+                    required
+                    value={form.to_wallet_id}
+                    onChange={(event) =>
+                      setField("to_wallet_id", event.target.value)
+                    }
+                    className={`w-full border rounded-xl p-3 mt-1 text-base ${inputBackground}`}
+                  >
+                    {wallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {wallet.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {form.from_wallet_id &&
+                  form.to_wallet_id &&
+                  form.from_wallet_id !== form.to_wallet_id &&
+                  Number(form.amount) > 0 && (
+                    <p className="rounded-xl bg-blue-50 p-3 text-sm text-blue-800">
+                      {walletName(form.from_wallet_id)}:{" "}
+                      {peso(walletBalance(form.from_wallet_id))} →{" "}
+                      {peso(previewWalletBalance(form.from_wallet_id))}
+                      <br />
+                      {walletName(form.to_wallet_id)}:{" "}
+                      {peso(walletBalance(form.to_wallet_id))} →{" "}
+                      {peso(previewWalletBalance(form.to_wallet_id))}
+                    </p>
+                  )}
+              </div>
+            ) : (
+              <label className="block text-sm font-medium">
+                {form.type === "expense" ? "Paid from" : "Received in"}
+                <select
+                  required
+                  value={form.wallet_id}
+                  onChange={(event) =>
+                    setField("wallet_id", event.target.value)
+                  }
+                  className={`w-full border rounded-xl p-3 mt-1 text-base ${inputBackground}`}
+                >
+                  {wallets.map((wallet) => (
+                    <option key={wallet.id} value={wallet.id}>
+                      {wallet.name}
+                    </option>
+                  ))}
+                </select>
+                {form.wallet_id && Number(form.amount) > 0 && (
+                  <span className="mt-2 block rounded-xl bg-gray-100 p-3 text-sm text-gray-700">
+                    {walletName(form.wallet_id)}:{" "}
+                    {peso(walletBalance(form.wallet_id))} →{" "}
+                    {peso(previewWalletBalance(form.wallet_id))}
+                  </span>
+                )}
+              </label>
+            )}
+
             {form.type === "expense" && (
               <label className="block text-sm font-medium">
                 Category
@@ -2151,9 +2865,11 @@ function App() {
             >
               {saving
                 ? "Saving..."
-                : editingId
-                  ? "Update Transaction"
-                  : "Save Transaction"}
+                : editingId || editingTransferId
+                  ? `Update ${editingTransferId ? "Transfer" : "Transaction"}`
+                  : form.type === "transfer"
+                    ? "Save Transfer"
+                    : "Save Transaction"}
             </button>
           </form>
         </div>
