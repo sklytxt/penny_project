@@ -48,7 +48,6 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
-  LabelList,
 } from "recharts";
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50];
@@ -190,6 +189,41 @@ const loadDarkMode = () => {
   }
 };
 
+const loadTimeFormat = () => {
+  try {
+    return localStorage.getItem("penny-time-format") === "12h"
+      ? "12h"
+      : "24h";
+  } catch (error) {
+    console.error(
+      "Failed to load the saved time format; using 24-hour time.",
+      error,
+    );
+    return "24h";
+  }
+};
+
+const formatTime = (time, format) => {
+  if (!time) return "";
+  const [hour, minute] = time.slice(0, 5).split(":").map(Number);
+  if (
+    !Number.isInteger(hour) ||
+    hour < 0 ||
+    hour > 23 ||
+    !Number.isInteger(minute) ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return time;
+  }
+  if (format === "24h") {
+    return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  }
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${
+    hour >= 12 ? "PM" : "AM"
+  }`;
+};
+
 const peso = (n) =>
   `${n < 0 ? "-" : ""}₱${Math.abs(n).toLocaleString("en-PH", {
     minimumFractionDigits: 2,
@@ -260,6 +294,8 @@ function App() {
   const [itemsPerPage, setItemsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState("all");
+  const [allTransactionsPeriod, setAllTransactionsPeriod] = useState("all");
+  const [allTransactionsWeeks, setAllTransactionsWeeks] = useState("4");
   const [allTransactionsStartDate, setAllTransactionsStartDate] = useState("");
   const [allTransactionsEndDate, setAllTransactionsEndDate] = useState("");
   const [analyticsStartDate, setAnalyticsStartDate] = useState("");
@@ -280,6 +316,7 @@ function App() {
   const [newCategoryColor, setNewCategoryColor] = useState("#4F8065");
   const [categorySettingsError, setCategorySettingsError] = useState("");
   const [darkMode, setDarkMode] = useState(loadDarkMode);
+  const [timeFormat, setTimeFormat] = useState(loadTimeFormat);
 
   const [form, setForm] = useState(null); // null = form closed
   const [editingId, setEditingId] = useState(null);
@@ -312,6 +349,14 @@ function App() {
       console.error("Failed to save the theme preference.", error);
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("penny-time-format", timeFormat);
+    } catch (error) {
+      console.error("Failed to save the time format preference.", error);
+    }
+  }, [timeFormat]);
 
   useEffect(() => {
     try {
@@ -370,6 +415,8 @@ function App() {
     setAllTransactionsPage(1);
     setSearchTerm("");
     setFilter("all");
+    setAllTransactionsPeriod("all");
+    setAllTransactionsWeeks("4");
     setAllTransactionsStartDate("");
     setAllTransactionsEndDate("");
     setCategoryFilters([]);
@@ -518,13 +565,6 @@ function App() {
       ? wallets.reduce((total, wallet) => total + walletBalance(wallet.id), 0)
       : walletBalance(selectedWalletId);
   const currentMonth = today().slice(0, 7);
-  const previousMonth = new Date(
-    new Date(`${currentMonth}-01T00:00:00`).getFullYear(),
-    new Date(`${currentMonth}-01T00:00:00`).getMonth() - 1,
-    1,
-  )
-    .toISOString()
-    .slice(0, 7);
   const monthlyTransactions = selectedTransactions.filter((t) =>
     t.transaction_date.startsWith(currentMonth),
   );
@@ -536,14 +576,7 @@ function App() {
     (total, t) => (t.amount < 0 ? total - t.amount : total),
     0,
   );
-  const previousMonthExpenses = selectedTransactions
-    .filter((t) => t.amount < 0 && t.transaction_date.startsWith(previousMonth))
-    .reduce((total, t) => total - t.amount, 0);
-  const expenseChange =
-    previousMonthExpenses === 0
-      ? 0
-      : ((monthlyExpenses - previousMonthExpenses) / previousMonthExpenses) *
-        100;
+  const monthlyLeft = monthlyIncome - monthlyExpenses;
   const now = new Date();
   const weekStart = new Date(now);
   weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
@@ -552,6 +585,22 @@ function App() {
   weekEnd.setDate(weekStart.getDate() + 6);
   const weekStartDate = weekStart.toLocaleDateString("en-CA");
   const weekEndDate = weekEnd.toLocaleDateString("en-CA");
+  const allTransactionsWeeksCount = Math.min(
+    520,
+    Math.max(1, Math.floor(Number(allTransactionsWeeks) || 1)),
+  );
+  const allTransactionsPeriodStart =
+    allTransactionsPeriod === "this-week"
+      ? weekStartDate
+      : allTransactionsPeriod === "past-weeks"
+        ? (() => {
+            const start = new Date(`${today()}T00:00:00`);
+            start.setDate(start.getDate() - allTransactionsWeeksCount * 7 + 1);
+            return dateKey(start);
+          })()
+        : "";
+  const allTransactionsPeriodEnd =
+    allTransactionsPeriod === "all" ? "" : today();
   const weekExpenses = selectedTransactions
     .filter(
       (t) =>
@@ -621,22 +670,73 @@ function App() {
     .map(([name, amount]) => ({ name, amount }))
     .sort((a, b) => b.amount - a.amount);
 
-  const analyticsIncomeTransactions = analyticsTransactions.filter(
-    (transaction) => transaction.amount > 0,
-  );
   const analyticsExpenseTransactions = analyticsTransactions.filter(
     (transaction) => transaction.amount < 0,
   );
-  const analyticsAverageIncome =
-    analyticsIncomeTransactions.length === 0
+  const firstWalletTransactionDate = selectedTransactions.reduce(
+    (firstDate, transaction) =>
+      transaction.transaction_date < firstDate
+        ? transaction.transaction_date
+        : firstDate,
+    today(),
+  );
+  const analyticsPeriodStart = analyticsMonth
+    ? `${analyticsMonth}-01`
+    : analyticsStartDate || firstWalletTransactionDate;
+  const analyticsPeriodEnd = analyticsMonth
+    ? analyticsMonth > currentMonth
+      ? `${analyticsMonth}-01`
+      : analyticsMonth === currentMonth
+        ? today()
+        : `${analyticsMonth}-${String(
+            new Date(
+              Number(analyticsMonth.slice(0, 4)),
+              Number(analyticsMonth.slice(5, 7)),
+              0,
+            ).getDate(),
+          ).padStart(2, "0")}`
+    : analyticsEndDate && analyticsEndDate < today()
+      ? analyticsEndDate
+      : today();
+  const analyticsPeriodDays =
+    analyticsMonth > currentMonth
       ? 0
-      : analyticsIncome / analyticsIncomeTransactions.length;
-  const analyticsAverageExpense =
-    analyticsExpenseTransactions.length === 0
-      ? 0
-      : analyticsExpenses / analyticsExpenseTransactions.length;
-  const analyticsSavingsRate =
-    analyticsIncome === 0 ? 0 : (analyticsBalance / analyticsIncome) * 100;
+      : (() => {
+          const [startYear, startMonth, startDay] = analyticsPeriodStart
+            .split("-")
+            .map(Number);
+          const [endYear, endMonth, endDay] = analyticsPeriodEnd
+            .split("-")
+            .map(Number);
+          return Math.max(
+            0,
+            (Date.UTC(endYear, endMonth - 1, endDay) -
+              Date.UTC(startYear, startMonth - 1, startDay)) /
+              86400000 +
+              1,
+          );
+        })();
+  const analyticsSpendingDays = new Set(
+    analyticsTransactions
+      .filter((transaction) => transaction.amount < 0)
+      .map((transaction) => transaction.transaction_date),
+  ).size;
+  const analyticsNoSpendingDays = Math.max(
+    0,
+    analyticsPeriodDays - analyticsSpendingDays,
+  );
+  const analyticsAveragePerDay =
+    analyticsPeriodDays === 0 ? 0 : analyticsExpenses / analyticsPeriodDays;
+  const analyticsKeptPerHundred =
+    analyticsIncome === 0
+      ? null
+      : Math.round((analyticsBalance / analyticsIncome) * 100);
+  const analyticsSavingsMessage =
+    analyticsKeptPerHundred === null
+      ? "No income to calculate savings yet."
+      : analyticsKeptPerHundred >= 0
+        ? `You kept ₱${analyticsKeptPerHundred.toLocaleString("en-PH")} of every ₱100`
+        : `You spent ₱${Math.abs(analyticsKeptPerHundred).toLocaleString("en-PH")} more than you earned for every ₱100`;
   const analyticsTopCategory = analyticsCategoryData[0] ?? null;
   const analyticsLargestExpenseTransaction =
     analyticsExpenseTransactions.reduce(
@@ -646,8 +746,6 @@ function App() {
           : largest,
       null,
     );
-  const analyticsExpenseRatio =
-    analyticsIncome === 0 ? 0 : (analyticsExpenses / analyticsIncome) * 100;
   const analyticsMonthLabel = new Date(
     `${analyticsMonth}-01T00:00:00`,
   ).toLocaleDateString("en-PH", {
@@ -655,15 +753,28 @@ function App() {
     year: "numeric",
   });
 
-  const analyticsMonthlyData = Object.values(
-    analyticsTransactions.reduce((totals, transaction) => {
-      const month = transaction.transaction_date.slice(0, 7);
-      if (!totals[month]) totals[month] = { month, income: 0, expenses: 0 };
-      if (transaction.amount > 0) totals[month].income += transaction.amount;
-      else totals[month].expenses += -transaction.amount;
-      return totals;
-    }, {}),
-  ).sort((a, b) => a.month.localeCompare(b.month));
+  const analyticsSixMonthKeys = Array.from({ length: 6 }, (_, index) => {
+    const [year, month] = currentMonth.split("-").map(Number);
+    const date = new Date(year, month - 1 - 5 + index, 1);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const analyticsMonthlyTotals = Object.fromEntries(
+    analyticsSixMonthKeys.map((month) => [
+      month,
+      { month, income: 0, expenses: 0 },
+    ]),
+  );
+  selectedTransactions.forEach((transaction) => {
+    const month = transaction.transaction_date.slice(0, 7);
+    const totals = analyticsMonthlyTotals[month];
+    if (totals) {
+      if (transaction.amount > 0) totals.income += transaction.amount;
+      else totals.expenses += -transaction.amount;
+    }
+  });
+  const analyticsMonthlyData = analyticsSixMonthKeys.map(
+    (month) => analyticsMonthlyTotals[month],
+  );
 
   const [calendarYear, calendarMonthNumber] = calendarMonth
     .split("-")
@@ -712,12 +823,40 @@ function App() {
         transaction.transaction_date >= allTransactionsStartDate) &&
       (!allTransactionsEndDate ||
         transaction.transaction_date <= allTransactionsEndDate) &&
+      (!allTransactionsPeriodStart ||
+        transaction.transaction_date >= allTransactionsPeriodStart) &&
+      (!allTransactionsPeriodEnd ||
+        transaction.transaction_date <= allTransactionsPeriodEnd) &&
       (categoryFilters.length === 0 ||
         categoryFilters.includes(transaction.category)),
   );
   const allTransactionsFilteredTotal = allTransactionsFiltered.reduce(
     (total, transaction) => total + transaction.amount,
     0,
+  );
+  const allTransactionsFilteredExpenses = allTransactionsFiltered.reduce(
+    (total, transaction) =>
+      transaction.amount < 0 ? total - transaction.amount : total,
+    0,
+  );
+  const allTransactionsSpentLabel =
+    allTransactionsStartDate || allTransactionsEndDate
+      ? "Spent in filtered results"
+      : allTransactionsPeriod === "this-week"
+        ? "Spent this week"
+        : allTransactionsPeriod === "past-weeks"
+          ? `Spent in the past ${allTransactionsWeeksCount} ${
+              allTransactionsWeeksCount === 1 ? "week" : "weeks"
+            }`
+          : "Spent in filtered results";
+  const hasAllTransactionsFilters = Boolean(
+    searchTerm ||
+      filter !== "all" ||
+      selectedWalletId !== "all" ||
+      allTransactionsPeriod !== "all" ||
+      categoryFilters.length > 0 ||
+      allTransactionsStartDate ||
+      allTransactionsEndDate,
   );
   const calendarSelectedDateLabel = calendarSelectedDate
     ? new Date(`${calendarSelectedDate}T00:00:00`).toLocaleDateString("en-US", {
@@ -754,6 +893,26 @@ function App() {
   );
 
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+
+  function resetAnalyticsFilters() {
+    setAnalyticsStartDate("");
+    setAnalyticsEndDate("");
+    setAnalyticsMonth(today().slice(0, 7));
+    setAnalyticsCategoryFilter("all");
+    setSelectedWalletId("all");
+  }
+
+  function resetAllTransactionsFilters() {
+    setSearchTerm("");
+    setFilter("all");
+    setSelectedWalletId("all");
+    setAllTransactionsPeriod("all");
+    setAllTransactionsWeeks("4");
+    setCategoryFilters([]);
+    setAllTransactionsStartDate("");
+    setAllTransactionsEndDate("");
+    setAllTransactionsPage(1);
+  }
 
   function openNew() {
     setEditingId(null);
@@ -940,6 +1099,8 @@ function App() {
       setTransfers([]);
       setSearchTerm("");
       setFilter("all");
+      setAllTransactionsPeriod("all");
+      setAllTransactionsWeeks("4");
       setAllTransactionsStartDate("");
       setAllTransactionsEndDate("");
       setCategoryFilters([]);
@@ -1208,6 +1369,8 @@ function App() {
 
   const walletName = (walletId) =>
     wallets.find((wallet) => wallet.id === walletId)?.name ?? "Unknown wallet";
+  const walletOptionLabel = (wallet) =>
+    `${wallet.name} (${peso(walletBalance(wallet.id))})`;
   const walletIcon = (walletId) => {
     const iconName = wallets.find((wallet) => wallet.id === walletId)?.icon;
     return (
@@ -1285,7 +1448,8 @@ function App() {
                   </p>
                   <p className="text-xs text-gray-400 mt-1">
                     {t.transaction_date}
-                    {t.transaction_time && ` · ${t.transaction_time}`}
+                    {t.transaction_time &&
+                      ` · ${formatTime(t.transaction_time, timeFormat)}`}
                   </p>
                 </div>
               </div>
@@ -1326,7 +1490,7 @@ function App() {
   );
   const pageBackground = darkMode ? "bg-[#10251D]" : "bg-[#F5F6F2]";
   const pageText = darkMode ? "text-gray-100" : "text-[#193B2D]";
-  const cardBackground = darkMode ? "bg-[#24352F]" : "bg-white";
+  const cardBackground = darkMode ? "bg-[#24352F]" : "bg-[#D5E1D8]";
   const inputBackground = darkMode
     ? "bg-[#24352F] text-gray-100 border-[#40564C]"
     : "bg-white text-[#193B2D] border-gray-200";
@@ -1402,7 +1566,7 @@ function App() {
                         value={wallet.id}
                         style={{ backgroundColor: "#fff", color: "#193B2D" }}
                       >
-                        {wallet.name}
+                        {walletOptionLabel(wallet)}
                       </option>
                     ))}
                   </select>
@@ -1452,7 +1616,7 @@ function App() {
             </section>
             <section className="grid grid-cols-2 gap-3">
               <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
-                <p className="text-xs text-gray-500">Gained This Month</p>
+                <p className="text-xs text-gray-500">Income This Month</p>
                 <p className="font-bold mt-1 break-words">
                   {peso(monthlyIncome)}
                 </p>
@@ -1473,14 +1637,13 @@ function App() {
                 <p className="text-xs text-gray-400 mt-1">{monthLabel}</p>
               </div>
               <div className={`${cardBackground} rounded-2xl p-3 shadow-sm`}>
-                <p className="text-xs text-gray-500">Vs. Last Month</p>
+                <p className="text-xs text-gray-500">Left This Month</p>
                 <p
                   className={`font-bold mt-1 ${
-                    expenseChange > 0 ? "text-red-500" : "text-green-600"
+                    monthlyLeft < 0 ? "text-red-500" : "text-green-600"
                   }`}
                 >
-                  {expenseChange > 0 ? "+" : ""}
-                  {expenseChange.toFixed(0)}%
+                  {peso(monthlyLeft)}
                 </p>
               </div>
             </section>
@@ -1607,184 +1770,178 @@ function App() {
         {page === "analytics" && (
           <section className="space-y-5">
             <h3 className="text-lg font-bold">Financial Analytics</h3>
-            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <h4 className="font-semibold">Period</h4>
-                {(analyticsStartDate ||
-                  analyticsEndDate ||
-                  analyticsMonth ||
-                  analyticsCategoryFilter !== "all") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAnalyticsStartDate("");
-                      setAnalyticsEndDate("");
-                      setAnalyticsMonth("");
-                      setAnalyticsCategoryFilter("all");
-                    }}
-                    className="text-sm font-semibold text-[#193B2D]"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <label className="block text-sm text-gray-500 mb-3">
-                Month
-                <input
-                  type="month"
-                  value={analyticsMonth}
-                  onChange={(event) => {
-                    setAnalyticsMonth(event.target.value);
-                    setAnalyticsStartDate("");
-                    setAnalyticsEndDate("");
-                  }}
-                  className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+            <details
+              className={`group rounded-2xl shadow-sm ${cardBackground}`}
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden">
+                <span className="min-w-0 text-left">
+                  <span className="block font-semibold">Filters</span>
+                  <span className="block truncate text-xs text-gray-500">
+                    {analyticsMonth
+                      ? analyticsMonthLabel
+                      : analyticsStartDate || analyticsEndDate
+                        ? "Custom date range"
+                        : "All time"}
+                    {" · "}
+                    {selectedWalletId === "all"
+                      ? "All wallets"
+                      : walletName(selectedWalletId)}
+                    {" · "}
+                    {analyticsCategoryFilter === "all"
+                      ? "All categories"
+                      : analyticsCategoryFilter}
+                  </span>
+                </span>
+                <ChevronDown
+                  size={18}
+                  aria-hidden="true"
+                  className="shrink-0 text-gray-500 transition-transform group-open:rotate-180"
                 />
-              </label>
-              <label className="block text-sm text-gray-500 mb-3">
-                Category
-                <select
-                  value={analyticsCategoryFilter}
-                  onChange={(event) =>
-                    setAnalyticsCategoryFilter(event.target.value)
+              </summary>
+              <div className="space-y-4 border-t border-gray-200 px-4 pb-4 pt-4">
+                <label className="block text-sm text-gray-500">
+                  Wallet
+                  <select
+                    value={selectedWalletId}
+                    onChange={(event) =>
+                      setSelectedWalletId(event.target.value)
+                    }
+                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  >
+                    <option value="all">All wallets</option>
+                    {wallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {walletOptionLabel(wallet)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-sm text-gray-500">
+                    Month
+                    <input
+                      type="month"
+                      value={analyticsMonth}
+                      onChange={(event) => {
+                        setAnalyticsMonth(event.target.value);
+                        setAnalyticsStartDate("");
+                        setAnalyticsEndDate("");
+                      }}
+                      className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                    />
+                  </label>
+                  <label className="block text-sm text-gray-500">
+                    Category
+                    <select
+                      value={analyticsCategoryFilter}
+                      onChange={(event) =>
+                        setAnalyticsCategoryFilter(event.target.value)
+                      }
+                      className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                    >
+                      <option value="all">All categories</option>
+                      {categories.map((category) => (
+                        <option key={category} value={category}>
+                          {category}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <fieldset>
+                  <legend className="mb-2 text-sm font-medium text-gray-500">
+                    Custom date range
+                  </legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-sm text-gray-500">
+                      From
+                      <input
+                        type="date"
+                        value={analyticsStartDate}
+                        max={analyticsEndDate || undefined}
+                        onChange={(event) => {
+                          setAnalyticsStartDate(event.target.value);
+                          setAnalyticsMonth("");
+                        }}
+                        className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                      />
+                    </label>
+                    <label className="text-sm text-gray-500">
+                      To
+                      <input
+                        type="date"
+                        value={analyticsEndDate}
+                        min={analyticsStartDate || undefined}
+                        onChange={(event) => {
+                          setAnalyticsEndDate(event.target.value);
+                          setAnalyticsMonth("");
+                        }}
+                        className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                      />
+                    </label>
+                  </div>
+                </fieldset>
+                <button
+                  type="button"
+                  onClick={resetAnalyticsFilters}
+                  disabled={
+                    !analyticsStartDate &&
+                    !analyticsEndDate &&
+                    analyticsMonth === currentMonth &&
+                    analyticsCategoryFilter === "all" &&
+                    selectedWalletId === "all"
                   }
-                  className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
+                  className="w-full rounded-xl border border-gray-300 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <option value="all">All categories</option>
-                  {categories.map((category) => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="text-sm text-gray-500">
-                  From
-                  <input
-                    type="date"
-                    value={analyticsStartDate}
-                    max={analyticsEndDate || undefined}
-                    onChange={(event) => {
-                      setAnalyticsStartDate(event.target.value);
-                      setAnalyticsMonth("");
-                    }}
-                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
-                  />
-                </label>
-                <label className="text-sm text-gray-500">
-                  To
-                  <input
-                    type="date"
-                    value={analyticsEndDate}
-                    min={analyticsStartDate || undefined}
-                    onChange={(event) => {
-                      setAnalyticsEndDate(event.target.value);
-                      setAnalyticsMonth("");
-                    }}
-                    className={`mt-1 w-full rounded-xl border p-3 outline-none focus:border-[#193B2D] ${inputBackground}`}
-                  />
-                </label>
+                  Reset all filters
+                </button>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div
-                className={`${cardBackground} rounded-2xl p-4 shadow-sm col-span-2`}
-              >
-                <p className="text-sm text-gray-500">Selected Period</p>
-                <p className="text-lg font-bold mt-1">
+            </details>
+            <div>
+              <div className="flex items-baseline justify-between gap-3">
+                <h4 className="text-sm font-semibold text-gray-500">
                   {analyticsMonth
                     ? analyticsMonthLabel
                     : analyticsStartDate || analyticsEndDate
                       ? "Custom date range"
                       : "All time"}
-                </p>
-                {analyticsCategoryFilter !== "all" && (
-                  <p
-                    className="text-sm font-semibold mt-1"
-                    style={{
-                      color: categoryColor(analyticsCategoryFilter).text,
-                    }}
-                  >
-                    Category: {analyticsCategoryFilter}
-                  </p>
-                )}
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Savings Rate</p>
-                <p className="text-2xl font-bold mt-1">
-                  {analyticsSavingsRate.toFixed(1)}%
+                </h4>
+                <p className="shrink-0 text-xs text-gray-500">
+                  {analyticsTransactions.length} transactions
                 </p>
               </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Avg. Expense</p>
-                <p className="text-xl font-bold mt-1">
-                  {peso(analyticsAverageExpense)}
-                </p>
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Avg. Income</p>
-                <p className="text-xl font-bold mt-1">
-                  {peso(analyticsAverageIncome)}
-                </p>
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Top Category</p>
-                <p className="text-lg font-bold mt-1 truncate">
-                  {analyticsTopCategory
-                    ? analyticsTopCategory.name
-                    : "No expenses"}
-                </p>
-                {analyticsTopCategory && (
-                  <p className="text-xs text-gray-500 mt-1">
-                    {peso(analyticsTopCategory.amount)} ·{" "}
-                    {analyticsExpenses === 0
-                      ? "0"
-                      : (
-                          (analyticsTopCategory.amount / analyticsExpenses) *
-                          100
-                        ).toFixed(1)}
-                    % of spending
-                  </p>
-                )}
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Expense Ratio</p>
-                <p className="text-2xl font-bold mt-1">
-                  {analyticsExpenseRatio.toFixed(1)}%
-                </p>
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Largest Expense</p>
-                <p className="text-xl font-bold mt-1">
-                  {peso(
-                    analyticsLargestExpenseTransaction
-                      ? -analyticsLargestExpenseTransaction.amount
-                      : 0,
-                  )}
-                </p>
-                {analyticsLargestExpenseTransaction && (
-                  <p className="mt-1 truncate text-xs text-gray-500">
-                    {analyticsLargestExpenseTransaction.name}
-                  </p>
-                )}
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Transactions</p>
-                <p className="text-2xl font-bold mt-1">
-                  {analyticsTransactions.length}
-                </p>
-              </div>
-              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
-                <p className="text-sm text-gray-500">Net Cash Flow</p>
+              {analyticsCategoryFilter !== "all" && (
                 <p
-                  className={`text-xl font-bold mt-1 ${
-                    analyticsBalance >= 0 ? "text-green-600" : "text-red-500"
-                  }`}
+                  className="mt-1 text-xs font-semibold"
+                  style={{
+                    color: categoryColor(analyticsCategoryFilter).text,
+                  }}
                 >
-                  {peso(analyticsBalance)}
+                  Category: {analyticsCategoryFilter}
                 </p>
-              </div>
+              )}
+            </div>
+            <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+              <p className="text-sm text-gray-500">Money Left</p>
+              <p
+                className={`mt-1 text-2xl font-bold ${
+                  analyticsBalance >= 0 ? "text-green-600" : "text-red-500"
+                }`}
+              >
+                {peso(analyticsBalance)}
+              </p>
+              <p className="mt-1 text-sm text-gray-500">
+                {analyticsSavingsMessage}
+              </p>
+            </div>
+            <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+              <p className="text-sm text-gray-500">Average per Day</p>
+              <p className="mt-1 text-2xl font-bold">
+                {peso(analyticsAveragePerDay)}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Based on expenses and elapsed days in the selected period
+              </p>
             </div>
             <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
               <h4 className="font-semibold mb-2">Spending by Category</h4>
@@ -1808,7 +1965,11 @@ function App() {
                           <span className="text-sm truncate">{entry.name}</span>
                         </div>
                         <span className="font-semibold text-sm shrink-0">
-                          {peso(entry.amount)}
+                          {peso(entry.amount)} ·{" "}
+                          {((entry.amount / analyticsExpenses) * 100).toFixed(
+                            1,
+                          )}
+                          %
                         </span>
                       </div>
                     ))}
@@ -1820,9 +1981,6 @@ function App() {
                         dataKey="amount"
                         nameKey="name"
                         outerRadius={85}
-                        label={({ name, percent }) =>
-                          `${name} ${(percent * 100).toFixed(0)}%`
-                        }
                       >
                         {analyticsCategoryData.map((entry) => (
                           <Cell
@@ -1839,102 +1997,95 @@ function App() {
               )}
             </div>
             <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
-              <h4 className="font-semibold mb-2">Income vs Expenses</h4>
-              {analyticsTransactions.length === 0 ? (
-                noData
-              ) : (
-                <ResponsiveContainer width="100%" height={240}>
-                  <BarChart
-                    data={[
-                      { name: "Income", amount: analyticsIncome },
-                      { name: "Expenses", amount: analyticsExpenses },
-                    ]}
-                    layout="vertical"
-                    margin={{ top: 10, right: 28, left: 8, bottom: 5 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis
-                      type="number"
-                      tickFormatter={(value) =>
-                        `₱${Number(value).toLocaleString("en-PH", {
-                          maximumFractionDigits: 0,
-                        })}`
-                      }
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="name"
-                      width={78}
-                      tick={{ fontSize: 12 }}
-                    />
-                    <Tooltip formatter={(v) => peso(Number(v))} />
-                    <Bar dataKey="amount" radius={[0, 8, 8, 0]} barSize={34}>
-                      <Cell fill="#4F8065" />
-                      <Cell fill="#D98B73" />
-                      <LabelList
-                        dataKey="amount"
-                        position="top"
-                        formatter={(value) => peso(Number(value))}
-                      />
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
+              <h4 className="font-semibold">Monthly Cash Flow</h4>
+              <p className="mt-1 text-xs text-gray-500">
+                Last 6 months, regardless of the selected period
+              </p>
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart
+                  data={analyticsMonthlyData}
+                  margin={{ top: 20, right: 8, left: 0, bottom: 5 }}
+                  barGap={6}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    tickFormatter={(month) =>
+                      new Date(`${month}-01T00:00:00`).toLocaleDateString(
+                        "en-PH",
+                        { month: "short", year: "2-digit" },
+                      )
+                    }
+                  />
+                  <YAxis
+                    width={70}
+                    tickFormatter={(value) => peso(Number(value))}
+                  />
+                  <Tooltip formatter={(v) => peso(Number(v))} />
+                  <Legend />
+                  <Bar
+                    dataKey="income"
+                    name="Income"
+                    fill="#4F8065"
+                    radius={[6, 6, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="expenses"
+                    name="Expenses"
+                    fill="#D98B73"
+                    radius={[6, 6, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-            <div className={`${cardBackground} rounded-3xl p-5 shadow-sm`}>
-              <h4 className="font-semibold mb-2">Monthly Cash Flow</h4>
-              {analyticsMonthlyData.length === 0 ? (
-                noData
-              ) : (
-                <ResponsiveContainer width="100%" height={260}>
-                  <BarChart
-                    data={analyticsMonthlyData}
-                    margin={{ top: 20, right: 8, left: 0, bottom: 5 }}
-                    barGap={6}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis
-                      dataKey="month"
-                      tickFormatter={(month) =>
-                        new Date(`${month}-01T00:00:00`).toLocaleDateString(
-                          "en-PH",
-                          { month: "short", year: "2-digit" },
-                        )
-                      }
-                    />
-                    <YAxis
-                      width={70}
-                      tickFormatter={(value) => peso(Number(value))}
-                    />
-                    <Tooltip formatter={(v) => peso(Number(v))} />
-                    <Legend />
-                    <Bar
-                      dataKey="income"
-                      name="Income"
-                      fill="#4F8065"
-                      radius={[6, 6, 0, 0]}
-                    >
-                      <LabelList
-                        dataKey="income"
-                        position="top"
-                        formatter={(value) => peso(Number(value))}
-                      />
-                    </Bar>
-                    <Bar
-                      dataKey="expenses"
-                      name="Expenses"
-                      fill="#D98B73"
-                      radius={[6, 6, 0, 0]}
-                    >
-                      <LabelList
-                        dataKey="expenses"
-                        position="top"
-                        formatter={(value) => peso(Number(value))}
-                      />
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
+            <div className="grid grid-cols-2 gap-3">
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Days with spending</p>
+                <p className="mt-1 text-2xl font-bold">
+                  {analyticsSpendingDays}
+                </p>
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">No-spend days</p>
+                <p className="mt-1 text-2xl font-bold">
+                  {analyticsNoSpendingDays}
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Top Category</p>
+                <p className="mt-1 truncate text-lg font-bold">
+                  {analyticsTopCategory
+                    ? analyticsTopCategory.name
+                    : "No expenses"}
+                </p>
+                {analyticsTopCategory && (
+                  <p className="mt-1 text-xs text-gray-500">
+                    {peso(analyticsTopCategory.amount)} ·{" "}
+                    {(
+                      (analyticsTopCategory.amount / analyticsExpenses) *
+                      100
+                    ).toFixed(1)}
+                    % of spending
+                  </p>
+                )}
+              </div>
+              <div className={`${cardBackground} rounded-2xl p-4 shadow-sm`}>
+                <p className="text-sm text-gray-500">Largest Expense</p>
+                <p className="mt-1 text-xl font-bold">
+                  {peso(
+                    analyticsLargestExpenseTransaction
+                      ? -analyticsLargestExpenseTransaction.amount
+                      : 0,
+                  )}
+                </p>
+                {analyticsLargestExpenseTransaction && (
+                  <p className="mt-1 truncate text-xs text-gray-500">
+                    {analyticsLargestExpenseTransaction.name}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         )}
@@ -2002,6 +2153,56 @@ function App() {
                     ))}
                   </select>
                 </label>
+                <label className="block text-sm text-gray-500">
+                  Wallet
+                  <select
+                    value={selectedWalletId}
+                    onChange={(event) => {
+                      setSelectedWalletId(event.target.value);
+                      setAllTransactionsPage(1);
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 ${inputBackground}`}
+                  >
+                    <option value="all">All wallets</option>
+                    {wallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {walletOptionLabel(wallet)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm text-gray-500">
+                  Spending period
+                  <select
+                    value={allTransactionsPeriod}
+                    onChange={(event) => {
+                      setAllTransactionsPeriod(event.target.value);
+                      setAllTransactionsPage(1);
+                    }}
+                    className={`mt-1 w-full rounded-xl border p-3 ${inputBackground}`}
+                  >
+                    <option value="all">Any time</option>
+                    <option value="this-week">This week</option>
+                    <option value="past-weeks">Past number of weeks</option>
+                  </select>
+                </label>
+                {allTransactionsPeriod === "past-weeks" && (
+                  <label className="block text-sm text-gray-500">
+                    Number of weeks
+                    <input
+                      type="number"
+                      min="1"
+                      max="520"
+                      step="1"
+                      value={allTransactionsWeeks}
+                      onChange={(event) => {
+                        setAllTransactionsWeeks(event.target.value);
+                        setAllTransactionsPage(1);
+                      }}
+                      className={`mt-1 w-full rounded-xl border p-3 ${inputBackground}`}
+                    />
+                  </label>
+                )}
                 <div>
                   <p className="text-xs text-gray-500 mb-2">Type</p>
                   <div className="flex gap-2">
@@ -2119,28 +2320,26 @@ function App() {
                     </label>
                   </div>
                 </div>
-                {(searchTerm ||
-                  filter !== "all" ||
-                  categoryFilters.length > 0 ||
-                  allTransactionsStartDate ||
-                  allTransactionsEndDate) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchTerm("");
-                      setFilter("all");
-                      setCategoryFilters([]);
-                      setAllTransactionsStartDate("");
-                      setAllTransactionsEndDate("");
-                      setAllTransactionsPage(1);
-                    }}
-                    className="w-full rounded-xl border border-gray-300 py-2 text-sm font-semibold"
-                  >
-                    Clear all filters
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={resetAllTransactionsFilters}
+                  disabled={!hasAllTransactionsFilters}
+                  className="w-full rounded-xl border border-gray-300 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Reset all filters
+                </button>
               </div>
             )}
+            <div
+              className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${cardBackground}`}
+            >
+              <span className="text-sm text-gray-500">
+                {allTransactionsSpentLabel}
+              </span>
+              <span className="font-bold">
+                {peso(allTransactionsFilteredExpenses)}
+              </span>
+            </div>
             {transactionList(allTransactionsPageItems)}
             {allTransactionsFiltered.length > 0 && (
               <>
@@ -2275,6 +2474,25 @@ function App() {
                 />
               </span>
             </button>
+            <label
+              className={`flex items-center justify-between gap-4 rounded-2xl p-4 ${cardBackground}`}
+            >
+              <span>
+                <span className="block font-semibold">Time Format</span>
+                <span className="block text-sm text-gray-500">
+                  Choose how transaction times are shown
+                </span>
+              </span>
+              <select
+                value={timeFormat}
+                onChange={(event) => setTimeFormat(event.target.value)}
+                aria-label="Time format"
+                className={`max-w-36 rounded-xl border p-2 text-sm ${inputBackground}`}
+              >
+                <option value="12h">12-hour (AM/PM)</option>
+                <option value="24h">24-hour</option>
+              </select>
+            </label>
             <div className={`${cardBackground} rounded-2xl p-4`}>
               <p className="text-sm text-gray-500">Signed in as</p>
               <p className="font-semibold break-all">{session.user.email}</p>
@@ -2710,6 +2928,13 @@ function App() {
                 </button>
               ))}
             </div>
+            <p className="text-center text-sm text-gray-500">
+              {form.type === "expense"
+                ? "Record money spent from one wallet."
+                : form.type === "income"
+                  ? "Record money received into a wallet."
+                  : "Move money between wallets without counting it as income or an expense."}
+            </p>
 
             <label className="block text-sm font-medium">
               Description
@@ -2741,10 +2966,16 @@ function App() {
               Transaction Time
               <input
                 type="time"
+                lang={timeFormat === "12h" ? "en-US" : "en-GB"}
                 value={form.time}
                 onChange={(e) => setField("time", e.target.value)}
                 className="w-full border rounded-xl p-3 mt-1 text-base"
               />
+              {form.time && (
+                <span className="mt-1 block text-xs text-gray-500">
+                  {formatTime(form.time, timeFormat)}
+                </span>
+              )}
             </label>
             <label className="block text-sm font-medium">
               Amount (₱)
@@ -2775,7 +3006,7 @@ function App() {
                   >
                     {wallets.map((wallet) => (
                       <option key={wallet.id} value={wallet.id}>
-                        {wallet.name}
+                        {walletOptionLabel(wallet)}
                       </option>
                     ))}
                   </select>
@@ -2792,7 +3023,7 @@ function App() {
                   >
                     {wallets.map((wallet) => (
                       <option key={wallet.id} value={wallet.id}>
-                        {wallet.name}
+                        {walletOptionLabel(wallet)}
                       </option>
                     ))}
                   </select>
@@ -2825,7 +3056,7 @@ function App() {
                 >
                   {wallets.map((wallet) => (
                     <option key={wallet.id} value={wallet.id}>
-                      {wallet.name}
+                      {walletOptionLabel(wallet)}
                     </option>
                   ))}
                 </select>
