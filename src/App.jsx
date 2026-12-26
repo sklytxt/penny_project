@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./lib/supabaseClient";
 import Auth from "./Auth";
+import PennyLogo from "./PennyLogo";
 import {
   Wallet,
   TrendingUp,
@@ -63,6 +64,17 @@ const DEFAULT_CATEGORIES = [
   "Other",
 ];
 const DEFAULT_CATEGORY_COLORS = {
+  Food: { background: "#F4E6E2", text: "#A95645" },
+  Transportation: { background: "#F3EBDD", text: "#8B7043" },
+  Shopping: { background: "#EDE8F1", text: "#766184" },
+  Entertainment: { background: "#F2E6EC", text: "#9B6179" },
+  Bills: { background: "#F2E8E1", text: "#9A694B" },
+  Education: { background: "#E5EBF1", text: "#536F8B" },
+  Health: { background: "#E5EEE8", text: "#4D785E" },
+  Other: { background: "#E9ECE8", text: "#53635A" },
+  Income: { background: "#E2EEE6", text: "#2F7D57" },
+};
+const PREVIOUS_DEFAULT_CATEGORY_COLORS = {
   Food: { background: "#FEE2E2", text: "#DC2626" },
   Transportation: { background: "#FEF3C7", text: "#D97706" },
   Shopping: { background: "#F3E8FF", text: "#9333EA" },
@@ -132,9 +144,23 @@ const loadCategoryColors = () => {
   try {
     const stored = localStorage.getItem("penny-category-colors");
     const parsed = stored ? JSON.parse(stored) : {};
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? { ...DEFAULT_CATEGORY_COLORS, ...parsed }
-      : { ...DEFAULT_CATEGORY_COLORS };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ...DEFAULT_CATEGORY_COLORS };
+    }
+
+    const savedColors = { ...parsed };
+    for (const [name, previousColors] of Object.entries(
+      PREVIOUS_DEFAULT_CATEGORY_COLORS,
+    )) {
+      const saved = savedColors[name];
+      if (
+        saved?.background === previousColors.background &&
+        saved?.text === previousColors.text
+      ) {
+        savedColors[name] = DEFAULT_CATEGORY_COLORS[name];
+      }
+    }
+    return { ...DEFAULT_CATEGORY_COLORS, ...savedColors };
   } catch (error) {
     console.error(
       "Failed to load saved category colors; using defaults.",
@@ -165,9 +191,9 @@ const loadCategorySymbols = () => {
 
 const TABS = [
   ["home", "Home", Home],
-  ["all-transactions", "All Transactions", ReceiptText],
+  ["all-transactions", "History", ReceiptText],
   ["calendar", "Calendar", CalendarDays],
-  ["analytics", "Analytics", PieChart],
+  ["analytics", "Stats", PieChart],
   ["settings", "Settings", Settings],
 ];
 
@@ -273,7 +299,7 @@ const emptyForm = () => ({
 const emptyWalletForm = () => ({
   name: "",
   icon: "Wallet",
-  color: "#4F8065",
+  color: "#193B2D",
   starting_balance: "0",
 });
 
@@ -313,7 +339,7 @@ function App() {
   const [categoryColors, setCategoryColors] = useState(loadCategoryColors);
   const [categorySymbols, setCategorySymbols] = useState(loadCategorySymbols);
   const [newCategoryName, setNewCategoryName] = useState("");
-  const [newCategoryColor, setNewCategoryColor] = useState("#4F8065");
+  const [newCategoryColor, setNewCategoryColor] = useState("#2F7D57");
   const [categorySettingsError, setCategorySettingsError] = useState("");
   const [darkMode, setDarkMode] = useState(loadDarkMode);
   const [timeFormat, setTimeFormat] = useState(loadTimeFormat);
@@ -460,7 +486,7 @@ function App() {
             user_id: userId,
             name: "Main Money",
             icon: "Wallet",
-            color: "#4F8065",
+            color: "#193B2D",
             starting_balance: 0,
           })
           .select()
@@ -1378,18 +1404,17 @@ function App() {
       Wallet
     );
   };
-  const transactionList = (items) => (
+  const transactionList = (
+    items,
+    emptyMessage = "No matching transactions.",
+  ) => (
     <div className="space-y-3">
       {loading ? (
         <p className="text-gray-500 text-center py-6">
           Loading transactions...
         </p>
       ) : items.length === 0 ? (
-        <p className="text-gray-500 text-center py-6">
-          {transactions.length || transfers.length
-            ? "No matching transactions."
-            : "No transactions yet. Add your first one!"}
-        </p>
+        <p className="text-gray-500 text-center py-6">{emptyMessage}</p>
       ) : (
         items.map((t, i) => {
           const CategoryIcon = t.isTransfer
@@ -1399,7 +1424,7 @@ function App() {
           return (
             <div
               key={t.id}
-              className={`rounded-2xl p-4 flex justify-between items-center gap-2 shadow-md border border-transparent ${
+              className={`rounded-2xl p-4 flex justify-between items-center gap-2 shadow-sm border border-transparent ${
                 i % 2
                   ? darkMode
                     ? "bg-[#40564C]"
@@ -1455,7 +1480,19 @@ function App() {
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <p
-                  className={`font-bold ${t.isTransfer ? "text-blue-600" : t.amount > 0 ? "text-green-600" : darkMode ? "text-gray-100" : "text-gray-800"}`}
+                  className={`font-bold tabular-nums ${
+                    t.isTransfer
+                      ? darkMode
+                        ? "text-[#AFC4D8]"
+                        : "text-[#4F6D8A]"
+                      : t.amount > 0
+                        ? darkMode
+                          ? "text-[#8FC8A1]"
+                          : "text-[#2F7D57]"
+                        : darkMode
+                          ? "text-[#E9A18D]"
+                          : "text-[#B4533C]"
+                  }`}
                 >
                   {t.isTransfer
                     ? peso(t.transferAmount)
@@ -1463,7 +1500,7 @@ function App() {
                 </p>
                 <button
                   onClick={() => startEditing(t)}
-                  className="text-blue-500 p-2"
+                  className="p-2 text-[#193B2D]"
                   aria-label="Edit transaction"
                 >
                   <Pencil size={18} />
@@ -1490,7 +1527,7 @@ function App() {
   );
   const pageBackground = darkMode ? "bg-[#10251D]" : "bg-[#F5F6F2]";
   const pageText = darkMode ? "text-gray-100" : "text-[#193B2D]";
-  const cardBackground = darkMode ? "bg-[#24352F]" : "bg-[#D5E1D8]";
+  const cardBackground = darkMode ? "bg-[#24352F]" : "bg-white";
   const inputBackground = darkMode
     ? "bg-[#24352F] text-gray-100 border-[#40564C]"
     : "bg-white text-[#193B2D] border-gray-200";
@@ -1519,9 +1556,7 @@ function App() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="bg-[#193B2D] p-3 rounded-full text-white">
-            <Wallet size={22} />
-          </div>
+          <PennyLogo className="h-11 w-11 text-2xl" />
           <button
             onClick={handleLogout}
             className={`p-3 rounded-full ${cardBackground} text-gray-500 hover:text-red-500`}
@@ -1539,7 +1574,7 @@ function App() {
 
         {page === "home" && (
           <>
-            <section className="bg-[#193B2D] text-white rounded-3xl p-6 shadow-lg">
+            <section className="bg-[#193B2D] text-white rounded-3xl border border-[#E5B567]/30 p-6 shadow-md">
               <div className="flex items-center justify-between gap-3">
                 <label className="min-w-0 flex-1 text-sm text-gray-300">
                   Wallet
@@ -1601,13 +1636,13 @@ function App() {
               )}
               <div className="grid grid-cols-2 gap-4 mt-8">
                 <div>
-                  <div className="flex items-center gap-2 text-green-300 text-sm">
+                  <div className="flex items-center gap-2 text-[#8FC8A1] text-sm">
                     <TrendingUp size={16} /> Income
                   </div>
                   <p className="text-xl font-semibold mt-1">{peso(income)}</p>
                 </div>
                 <div>
-                  <div className="flex items-center gap-2 text-red-300 text-sm">
+                  <div className="flex items-center gap-2 text-[#E9A18D] text-sm">
                     <TrendingDown size={16} /> Expenses
                   </div>
                   <p className="text-xl font-semibold mt-1">{peso(expenses)}</p>
@@ -1640,7 +1675,13 @@ function App() {
                 <p className="text-xs text-gray-500">Left This Month</p>
                 <p
                   className={`font-bold mt-1 ${
-                    monthlyLeft < 0 ? "text-red-500" : "text-green-600"
+                    monthlyLeft < 0
+                      ? darkMode
+                        ? "text-[#E9A18D]"
+                        : "text-[#B4533C]"
+                      : darkMode
+                        ? "text-[#8FC8A1]"
+                        : "text-[#2F7D57]"
                   }`}
                 >
                   {peso(monthlyLeft)}
@@ -1669,11 +1710,11 @@ function App() {
               </label>
               <div className="flex flex-wrap gap-x-4 gap-y-2 mb-4 text-xs text-gray-500">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-sm bg-green-200" />
+                  <span className="w-3 h-3 rounded-sm bg-[#E2EEE6]" />
                   Income
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-sm bg-red-200" />
+                  <span className="w-3 h-3 rounded-sm bg-[#F2E6E2]" />
                   Expenses
                 </span>
                 <span className="flex items-center gap-1.5">
@@ -1710,15 +1751,15 @@ function App() {
                     hasIncome && hasExpenses
                       ? darkMode
                         ? "linear-gradient(135deg, #315A43 0 50%, #5D3333 50% 100%)"
-                        : "linear-gradient(135deg, #DCFCE7 0 50%, #FEE2E2 50% 100%)"
+                        : "linear-gradient(135deg, #E2EEE6 0 50%, #F2E6E2 50% 100%)"
                       : hasIncome
                         ? darkMode
                           ? "#315A43"
-                          : "#DCFCE7"
+                          : "#E2EEE6"
                         : hasExpenses
                           ? darkMode
                             ? "#5D3333"
-                            : "#FEE2E2"
+                            : "#F2E6E2"
                           : darkMode
                             ? "#37443E"
                             : "#E5E7EB";
@@ -1745,17 +1786,17 @@ function App() {
                           : `${key} · No transactions`
                       }
                       aria-label={`${key}${totals ? `, income ${peso(totals.income)}, expenses ${peso(totals.expenses)}` : ", no transactions"}`}
-                      className="min-w-0 min-h-[68px] rounded-lg p-1 text-left hover:ring-2 hover:ring-[#4F8065] focus:outline-none focus:ring-2 focus:ring-[#4F8065]"
+                      className="min-w-0 min-h-[68px] rounded-lg p-1 text-left hover:ring-2 hover:ring-[#193B2D] focus:outline-none focus:ring-2 focus:ring-[#193B2D]"
                       style={{ background }}
                     >
                       <span className="block text-xs font-semibold">{day}</span>
                       {hasIncome && (
-                        <span className="block truncate text-[9px] leading-3 text-green-800">
+                        <span className="block truncate text-[9px] leading-3 text-[#2F7D57]">
                           +{compact(totals.income)}
                         </span>
                       )}
                       {hasExpenses && (
-                        <span className="block truncate text-[9px] leading-3 text-red-800">
+                        <span className="block truncate text-[9px] leading-3 text-[#B4533C]">
                           -{compact(totals.expenses)}
                         </span>
                       )}
@@ -1925,7 +1966,13 @@ function App() {
               <p className="text-sm text-gray-500">Money Left</p>
               <p
                 className={`mt-1 text-2xl font-bold ${
-                  analyticsBalance >= 0 ? "text-green-600" : "text-red-500"
+                  analyticsBalance >= 0
+                    ? darkMode
+                      ? "text-[#8FC8A1]"
+                      : "text-[#2F7D57]"
+                    : darkMode
+                      ? "text-[#E9A18D]"
+                      : "text-[#B4533C]"
                 }`}
               >
                 {peso(analyticsBalance)}
@@ -2026,13 +2073,13 @@ function App() {
                   <Bar
                     dataKey="income"
                     name="Income"
-                    fill="#4F8065"
+                    fill="#2F7D57"
                     radius={[6, 6, 0, 0]}
                   />
                   <Bar
                     dataKey="expenses"
                     name="Expenses"
-                    fill="#D98B73"
+                    fill="#B4533C"
                     radius={[6, 6, 0, 0]}
                   />
                 </BarChart>
@@ -2123,7 +2170,7 @@ function App() {
               className={`w-full flex items-center justify-between rounded-xl px-4 py-3 font-semibold ${cardBackground}`}
             >
               <span>Filters</span>
-              <span className="text-[#4F8065]">
+              <span className="text-[#193B2D]">
                 {filtersOpen ? "Hide" : "Show"}
               </span>
             </button>
@@ -2241,7 +2288,7 @@ function App() {
                       }}
                       className={`text-sm font-semibold ${
                         categoryFilters.length === 0
-                          ? "text-[#4F8065]"
+                          ? "text-[#193B2D]"
                           : "text-gray-500"
                       }`}
                     >
@@ -2285,7 +2332,7 @@ function App() {
                           setAllTransactionsEndDate("");
                           setAllTransactionsPage(1);
                         }}
-                        className="text-xs font-semibold text-[#4F8065]"
+                        className="text-xs font-semibold text-[#193B2D]"
                       >
                         Clear dates
                       </button>
@@ -2340,7 +2387,12 @@ function App() {
                 {peso(allTransactionsFilteredExpenses)}
               </span>
             </div>
-            {transactionList(allTransactionsPageItems)}
+            {transactionList(
+              allTransactionsPageItems,
+              transactions.length || transfers.length
+                ? "No matching transactions."
+                : "No transactions yet. Add your first one!",
+            )}
             {allTransactionsFiltered.length > 0 && (
               <>
                 <div className="flex justify-between items-center">
@@ -2412,7 +2464,12 @@ function App() {
                 {dailyTransactions.length === 1 ? "entry" : "entries"}
               </p>
             </div>
-            {transactionList(dailyPageItems)}
+            {transactionList(
+              dailyPageItems,
+              isCalendarSelectedDate
+                ? "Nothing recorded on this day."
+                : "No spending today. Nice!",
+            )}
             {dailyTransactions.length > itemsPerPage && (
               <div className="flex items-center justify-between">
                 <button
@@ -2641,7 +2698,7 @@ function App() {
                           type="button"
                           onClick={() => editWallet(wallet)}
                           aria-label={`Edit ${wallet.name}`}
-                          className="rounded-lg p-2 text-blue-500 hover:bg-blue-100"
+                          className="rounded-lg p-2 text-[#193B2D] hover:bg-gray-100"
                         >
                           <Pencil size={17} />
                         </button>
@@ -2649,7 +2706,7 @@ function App() {
                           type="button"
                           onClick={() => deleteWallet(wallet)}
                           aria-label={`Delete ${wallet.name}`}
-                          className="rounded-lg p-2 text-red-500 hover:bg-red-100"
+                          className="rounded-lg p-2 text-[#B4533C] hover:bg-red-100"
                         >
                           <Trash2 size={17} />
                         </button>
@@ -2825,9 +2882,9 @@ function App() {
             >
               <Download size={20} /> Export transactions (CSV)
             </button>
-            <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
+            <div className="danger-panel rounded-2xl border border-red-200 bg-red-50 p-4">
               <p className="font-semibold text-red-700">
-                Clear all information
+                Delete all transactions
               </p>
               <p className="mt-1 text-sm text-red-600">
                 Permanently deletes all your transactions and transfers. Your
@@ -2840,9 +2897,11 @@ function App() {
                   (!transactions.length && !transfers.length) ||
                   clearingTransactions
                 }
-                className="mt-3 w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="delete-transactions-button mt-3 w-full rounded-xl bg-[#B4533C] px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {clearingTransactions ? "Clearing..." : "Clear all information"}
+                {clearingTransactions
+                  ? "Deleting..."
+                  : "Delete all transactions"}
               </button>
             </div>
             <button
@@ -2858,7 +2917,7 @@ function App() {
           <button
             onClick={openNew}
             aria-label="Add transaction"
-            className="fixed bottom-28 left-1/2 -translate-x-1/2 bg-[#193B2D] text-white p-4 rounded-full shadow-xl hover:bg-[#24513D]"
+            className="fixed bottom-28 left-1/2 -translate-x-1/2 bg-[#193B2D] text-white p-4 rounded-full shadow-md hover:bg-[#24513D]"
           >
             <Plus size={26} />
           </button>
@@ -2866,16 +2925,25 @@ function App() {
       </main>
 
       <nav
-        className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg ${cardBackground} border-t ${darkMode ? "border-[#40564C]" : "border-gray-100"} flex justify-around py-4`}
+        className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg ${cardBackground} border-t ${darkMode ? "border-[#40564C]" : "border-gray-100"} flex items-center justify-around gap-1 px-2 py-2 shadow-sm`}
       >
         {TABS.map(([id, label, Icon]) => (
           <button
             key={id}
             onClick={() => setPage(id)}
             aria-label={label}
-            className={`p-2 ${page === id ? "text-[#193B2D]" : "text-gray-400"}`}
+            aria-current={page === id ? "page" : undefined}
+            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[10px] font-semibold transition-colors ${
+              page === id ? "" : "text-gray-500 hover:bg-gray-100"
+            }`}
+            style={
+              page === id
+                ? { backgroundColor: "#E5B567", color: "#193B2D" }
+                : undefined
+            }
           >
-            <Icon size={23} />
+            <Icon size={21} />
+            <span className="truncate">{label}</span>
           </button>
         ))}
       </nav>
@@ -3032,7 +3100,7 @@ function App() {
                   form.to_wallet_id &&
                   form.from_wallet_id !== form.to_wallet_id &&
                   Number(form.amount) > 0 && (
-                    <p className="rounded-xl bg-blue-50 p-3 text-sm text-blue-800">
+                    <p className="transaction-preview rounded-xl border border-[#4F6D8A]/30 p-3 text-sm">
                       {walletName(form.from_wallet_id)}:{" "}
                       {peso(walletBalance(form.from_wallet_id))} →{" "}
                       {peso(previewWalletBalance(form.from_wallet_id))}
@@ -3061,7 +3129,7 @@ function App() {
                   ))}
                 </select>
                 {form.wallet_id && Number(form.amount) > 0 && (
-                  <span className="mt-2 block rounded-xl bg-gray-100 p-3 text-sm text-gray-700">
+                  <span className="transaction-preview mt-2 block rounded-xl border border-[#D5E1D8] p-3 text-sm">
                     {walletName(form.wallet_id)}:{" "}
                     {peso(walletBalance(form.wallet_id))} →{" "}
                     {peso(previewWalletBalance(form.wallet_id))}

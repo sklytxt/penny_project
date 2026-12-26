@@ -13,6 +13,25 @@ html.dark body {
   color: #f3f4f6;
 }
 
+body {
+  font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .rounded-3xl {
+  border-radius: 1rem;
+}
+
+#root .rounded-lg {
+  border-radius: 0.75rem;
+}
+
+html:not(.dark) .text-gray-400,
+html:not(.dark) .text-gray-500,
+html:not(.dark) .text-gray-600 {
+  color: #4b5a53;
+}
+
 html.dark .bg-white {
   background-color: #24352f;
 }
@@ -55,6 +74,14 @@ html.dark .text-red-800 {
   color: #fca5a5;
 }
 
+html.dark .text-\[\#2F7D57\] {
+  color: #8fc8a1;
+}
+
+html.dark .text-\[\#B4533C\] {
+  color: #e9a18d;
+}
+
 html.dark .border-gray-100,
 html.dark .border-gray-200,
 html.dark .border-gray-300 {
@@ -67,6 +94,28 @@ html.dark .border-red-200 {
 
 html.dark .bg-red-50 {
   background-color: #3b2727;
+}
+
+html.dark .transaction-preview {
+  background-color: #31443a;
+  color: #dce7df;
+}
+
+html.dark .danger-panel {
+  background-color: #342925;
+  border-color: #71473c;
+}
+
+html.dark .delete-transactions-button {
+  background-color: #854637;
+}
+
+html.dark .hover\:bg-red-100:hover {
+  background-color: #3b2727;
+}
+
+html.dark .hover\:bg-gray-100:hover {
+  background-color: #40564c;
 }
 
 html.dark input:not([type="color"]):not([type="checkbox"]):not([type="radio"]),

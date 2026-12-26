@@ -1,6 +1,7 @@
 
 import { useState } from 'react'
 import { supabase } from './lib/supabaseClient'
+import PennyLogo from './PennyLogo'
 
 export default function Auth({ darkMode }) {
   const [isLogin, setIsLogin] = useState(true)
@@ -54,13 +55,16 @@ export default function Auth({ darkMode }) {
   return (
     <div className={`min-h-screen flex items-center justify-center p-6 ${pageTheme}`}>
       <div className={`w-full max-w-md rounded-2xl p-8 shadow-sm ${cardTheme}`}>
-        <h1
-          className={`text-3xl font-bold mb-2 ${
-            darkMode ? 'text-green-300' : 'text-green-800'
-          }`}
-        >
-          Penny
-        </h1>
+        <div className="mb-2 flex items-center gap-3">
+          <PennyLogo className="h-12 w-12 text-2xl" />
+          <h1
+            className={`text-3xl font-bold ${
+              darkMode ? 'text-[#CDE8D5]' : 'text-[#193B2D]'
+            }`}
+          >
+            Penny
+          </h1>
+        </div>
 
         <p className="text-gray-500 mb-8">
           Your money, understood.
@@ -109,7 +113,7 @@ export default function Auth({ darkMode }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-green-800 text-white rounded-lg p-3 font-medium hover:bg-green-900 disabled:opacity-50"
+            className="w-full bg-[#193B2D] text-white rounded-lg p-3 font-medium hover:bg-[#24513D] disabled:opacity-50"
           >
             {loading
               ? 'Please wait...'
@@ -134,7 +138,7 @@ export default function Auth({ darkMode }) {
               setIsLogin(!isLogin)
               setMessage('')
             }}
-            className="text-green-800 font-semibold"
+            className="text-[#193B2D] font-semibold"
           >
             {isLogin ? 'Sign up' : 'Log in'}
           </button>
